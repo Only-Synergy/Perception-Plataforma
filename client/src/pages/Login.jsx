@@ -1,11 +1,49 @@
+/*
+ * Login.jsx
+ * Pagina de acceso a la plataforma.
+ * Maneja dos flujos segun el rol seleccionado:
+ *   - Moderador: login con correo y contrasena
+ *   - Jugador: union a sesion con codigo de 6 caracteres y nombre
+ * Al autenticarse correctamente redirige segun el rol del usuario.
+ */
+
 import { useState } from 'react'
+import { useNavigate, Link } from 'react-router-dom'
+import { useAuth } from '../context/AuthContext'
 
 export default function Login() {
   const [role, setRole] = useState('player')
   const [showPass, setShowPass] = useState(false)
-  const [form, setForm] = useState({ email: '', password: '', code: '' })
+  const [form, setForm] = useState({ email: '', password: '', code: '', name: '' })
+  const [error, setError] = useState('')
+  const [loading, setLoading] = useState(false)
 
-  const handleChange = (e) => setForm({ ...form, [e.target.name]: e.target.value })
+  const { login, join } = useAuth()
+  const navigate = useNavigate()
+
+  const handleChange = (e) => {
+    setError('')
+    setForm({ ...form, [e.target.name]: e.target.value })
+  }
+
+  const handleSubmit = async () => {
+    setError('')
+    setLoading(true)
+
+    try {
+      if (role === 'moderator') {
+        await login(form.email, form.password)
+        navigate('/lobby')
+      } else {
+        await join(form.code, form.name)
+        navigate('/game')
+      }
+    } catch (err) {
+      setError(err.message)
+    } finally {
+      setLoading(false)
+    }
+  }
 
   return (
     <div className="min-h-screen bg-synergy-black grid-bg flex items-center justify-center px-4 relative overflow-hidden">
@@ -19,20 +57,14 @@ export default function Login() {
       <div className="absolute top-8 left-8 w-16 h-16 border-l-2 border-t-2 border-synergy-red/20" />
       <div className="absolute bottom-8 right-8 w-16 h-16 border-r-2 border-b-2 border-synergy-red/20" />
 
-      {/* Back to home */}
-      <a
-        href="/"
-        className="absolute top-8 left-1/2 -translate-x-1/2 flex items-center gap-2 font-body text-sm text-synergy-muted hover:text-white transition-colors"
-      >
-        <div className="flex items-center gap-2">
-          <div className="w-5 h-5 relative">
-            <div className="absolute inset-0 bg-synergy-red rounded-sm rotate-12 opacity-70" />
-            <div className="absolute inset-0 bg-synergy-crimson rounded-sm -rotate-6" />
-            <span className="absolute inset-0 flex items-center justify-center font-display font-black text-white text-[9px] z-10">P</span>
-          </div>
-          <span className="font-display font-bold text-white text-sm tracking-wide">PERCEPTION</span>
+      <Link to="/" className="absolute top-8 left-1/2 -translate-x-1/2 flex items-center gap-2">
+        <div className="w-5 h-5 relative">
+          <div className="absolute inset-0 bg-synergy-red rounded-sm rotate-12 opacity-70" />
+          <div className="absolute inset-0 bg-synergy-crimson rounded-sm -rotate-6" />
+          <span className="absolute inset-0 flex items-center justify-center font-display font-black text-white text-[9px] z-10">P</span>
         </div>
-      </a>
+        <span className="font-display font-bold text-white text-sm tracking-wide">PERCEPTION</span>
+      </Link>
 
       {/* Card */}
       <div className="w-full max-w-md relative z-10 animate-fade-up">
@@ -44,7 +76,7 @@ export default function Login() {
             <p className="font-body text-sm text-synergy-muted">Ingresa a la plataforma Perception</p>
           </div>
 
-          {/* Role selector */}
+          {/* Selector de rol */}
           <div className="flex bg-synergy-black rounded-sm p-1 mb-6 border border-synergy-border">
             {[
               { id: 'player', label: 'Jugador' },
@@ -52,11 +84,9 @@ export default function Login() {
             ].map(({ id, label }) => (
               <button
                 key={id}
-                onClick={() => setRole(id)}
+                onClick={() => { setRole(id); setError('') }}
                 className={`flex-1 py-2 text-sm font-body font-medium rounded-sm transition-all duration-200 ${
-                  role === id
-                    ? 'bg-synergy-red text-white'
-                    : 'text-synergy-muted hover:text-white'
+                  role === id ? 'bg-synergy-red text-white' : 'text-synergy-muted hover:text-white'
                 }`}
               >
                 {label}
@@ -67,11 +97,11 @@ export default function Login() {
           {/* Form */}
           <div className="space-y-4">
 
-            {/* Email — only moderator */}
+            {/* Campo de correo — solo moderador */}
             {role === 'moderator' && (
               <div>
                 <label className="font-mono text-xs text-synergy-muted tracking-widest uppercase block mb-2">
-                  Correo electrónico
+                  Correo electronico
                 </label>
                 <input
                   type="email"
@@ -84,11 +114,11 @@ export default function Login() {
               </div>
             )}
 
-            {/* Session code — only player */}
+            {/* Campo de codigo — solo jugador */}
             {role === 'player' && (
               <div>
                 <label className="font-mono text-xs text-synergy-muted tracking-widest uppercase block mb-2">
-                  Código de sesión
+                  Codigo de sesion
                 </label>
                 <input
                   type="text"
@@ -100,23 +130,23 @@ export default function Login() {
                   className="w-full bg-synergy-black border border-synergy-border rounded-sm px-4 py-3 font-mono text-lg text-white placeholder:text-synergy-border focus:outline-none focus:border-synergy-red/60 transition-colors tracking-[0.3em] uppercase text-center"
                 />
                 <p className="font-body text-xs text-synergy-muted mt-2 text-center">
-                  Pídele el código al moderador de tu sesión
+                  Pidele el codigo al moderador de tu sesion
                 </p>
               </div>
             )}
 
-            {/* Password */}
+            {/* Contrasena (moderador) o nombre (jugador) */}
             <div>
               <label className="font-mono text-xs text-synergy-muted tracking-widest uppercase block mb-2">
-                {role === 'moderator' ? 'Contraseña' : 'Tu nombre'}
+                {role === 'moderator' ? 'Contrasena' : 'Tu nombre'}
               </label>
               <div className="relative">
                 <input
                   type={role === 'moderator' ? (showPass ? 'text' : 'password') : 'text'}
-                  name="password"
-                  value={form.password}
+                  name={role === 'moderator' ? 'password' : 'name'}
+                  value={role === 'moderator' ? form.password : form.name}
                   onChange={handleChange}
-                  placeholder={role === 'moderator' ? '••••••••' : 'Cómo quieres que te llamen'}
+                  placeholder={role === 'moderator' ? '••••••••' : 'Como quieres que te llamen'}
                   className="w-full bg-synergy-black border border-synergy-border rounded-sm px-4 py-3 font-body text-sm text-white placeholder:text-synergy-border focus:outline-none focus:border-synergy-red/60 transition-colors pr-12"
                 />
                 {role === 'moderator' && (
@@ -140,23 +170,28 @@ export default function Login() {
               </div>
             </div>
 
-            {/* Forgot password */}
-            {role === 'moderator' && (
-              <div className="text-right">
-                <a href="#" className="font-body text-xs text-synergy-muted hover:text-synergy-red transition-colors">
-                  ¿Olvidaste tu contraseña?
-                </a>
+            {/* Mensaje de error */}
+            {error && (
+              <div className="bg-red-900/20 border border-red-700/40 rounded-sm px-4 py-3">
+                <p className="font-body text-sm text-red-400">{error}</p>
               </div>
             )}
 
-            {/* Submit */}
+            {/* Boton de submit */}
             <button
-              className="btn-primary w-full bg-synergy-red text-white font-body font-semibold text-sm py-3.5 rounded-sm tracking-wide hover:bg-synergy-crimson transition-all duration-300 glow-red mt-2 flex items-center justify-center gap-2 group"
+              onClick={handleSubmit}
+              disabled={loading}
+              className="btn-primary w-full bg-synergy-red text-white font-body font-semibold text-sm py-3.5 rounded-sm tracking-wide hover:bg-synergy-crimson transition-all duration-300 glow-red mt-2 flex items-center justify-center gap-2 group disabled:opacity-50 disabled:cursor-not-allowed"
             >
-              {role === 'moderator' ? 'Ingresar como moderador' : 'Unirse a la sesión'}
-              <svg className="w-4 h-4 group-hover:translate-x-1 transition-transform" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2.5}>
-                <path strokeLinecap="round" strokeLinejoin="round" d="M13.5 4.5L21 12m0 0l-7.5 7.5M21 12H3" />
-              </svg>
+              {loading
+                ? 'Cargando...'
+                : role === 'moderator' ? 'Ingresar como moderador' : 'Unirse a la sesion'
+              }
+              {!loading && (
+                <svg className="w-4 h-4 group-hover:translate-x-1 transition-transform" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2.5}>
+                  <path strokeLinecap="round" strokeLinejoin="round" d="M13.5 4.5L21 12m0 0l-7.5 7.5M21 12H3" />
+                </svg>
+              )}
             </button>
           </div>
 
