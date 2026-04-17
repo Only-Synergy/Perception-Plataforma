@@ -33,10 +33,10 @@ export default function Login() {
     try {
       if (role === 'moderator') {
         await login(form.email, form.password)
-        navigate('/lobby')
+        navigate('/moderator')
       } else {
-        await join(form.code, form.name)
-        navigate('/game')
+        const data = await join(form.code, form.name)
+        navigate(`/lobby/${data.session.code}`)
       }
     } catch (err) {
       setError(err.message)

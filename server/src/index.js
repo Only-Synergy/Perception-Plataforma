@@ -1,26 +1,52 @@
 /*
  * index.js
  * Punto de entrada del servidor.
- * Configura Express con los middlewares base (CORS, JSON),
- * registra todas las rutas de la API y arranca el servidor en el puerto definido.
- * El endpoint /api/health sirve para verificar que el servidor esta corriendo.
+ * Configura Express con middlewares de seguridad (helmet, CORS, rate limiting),
+ * levanta el servidor HTTP con Socket.io integrado, y registra las rutas de la API.
  */
 
+import { createServer } from 'http'
 import express from 'express'
+import { Server } from 'socket.io'
 import cors from 'cors'
+import helmet from 'helmet'
 import dotenv from 'dotenv'
 import authRoutes from './routes/authRoutes.js'
 import sessionRoutes from './routes/sessionRoutes.js'
-
+import { registerSessionSocket } from './socket/sessionSocket.js'
 
 dotenv.config()
 
 const app = express()
+const httpServer = createServer(app)
 const PORT = process.env.PORT || 3001
 
-// Middlewares
-app.use(cors({ origin: 'http://localhost:5173', credentials: true }))
+const allowedOrigin = process.env.NODE_ENV === 'production'
+  ? process.env.CLIENT_URL
+  : 'http://localhost:5173'
+
+// Seguridad: headers HTTP (X-Frame-Options, X-Content-Type-Options, HSTS, etc.)
+app.use(helmet())
+
+// CORS para peticiones REST
+app.use(cors({
+  origin: allowedOrigin,
+  credentials: true,
+  methods: ['GET', 'POST', 'PATCH', 'DELETE'],
+  allowedHeaders: ['Content-Type', 'Authorization']
+}))
+
 app.use(express.json())
+
+// Socket.io con su propia configuracion de CORS
+const io = new Server(httpServer, {
+  cors: {
+    origin: allowedOrigin,
+    credentials: true
+  }
+})
+
+registerSessionSocket(io)
 
 // Rutas
 app.use('/api/auth', authRoutes)
@@ -28,9 +54,9 @@ app.use('/api/sessions', sessionRoutes)
 
 // Health check
 app.get('/api/health', (req, res) => {
-  res.json({ status: 'ok', message: 'Perception API funcionando ✅' })
+  res.json({ status: 'ok', message: 'Perception API funcionando' })
 })
 
-app.listen(PORT, () => {
+httpServer.listen(PORT, () => {
   console.log(`Servidor corriendo en http://localhost:${PORT}`)
 })

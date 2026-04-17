@@ -1,19 +1,35 @@
 /*
  * authRoutes.js
  * Define las rutas publicas de autenticacion.
- * Todas son accesibles sin token ya que son el punto de entrada a la plataforma.
- *   POST /api/auth/register  -> crea un nuevo moderador
- *   POST /api/auth/login     -> autentica un moderador existente
- *   POST /api/auth/join      -> une a un jugador a una sesion con codigo
+ * Rate limiting aplicado para proteger contra ataques de fuerza bruta:
+ *   - /login: max 10 intentos por IP en una ventana de 15 minutos
+ *   - /join:  max 15 intentos por IP en una ventana de 5 minutos
  */
 
 import { Router } from 'express'
+import rateLimit from 'express-rate-limit'
 import { register, login, joinAsPlayer } from '../controllers/authController.js'
 
 const router = Router()
 
+const loginLimiter = rateLimit({
+  windowMs: 15 * 60 * 1000,
+  max: 10,
+  message: { error: 'Demasiados intentos. Intenta de nuevo en 15 minutos.' },
+  standardHeaders: true,
+  legacyHeaders: false
+})
+
+const joinLimiter = rateLimit({
+  windowMs: 5 * 60 * 1000,
+  max: 15,
+  message: { error: 'Demasiados intentos de unirse. Espera 5 minutos.' },
+  standardHeaders: true,
+  legacyHeaders: false
+})
+
 router.post('/register', register)
-router.post('/login', login)
-router.post('/join', joinAsPlayer)
+router.post('/login', loginLimiter, login)
+router.post('/join', joinLimiter, joinAsPlayer)
 
 export default router

@@ -2,7 +2,6 @@
  * App.jsx
  * Punto de entrada de la aplicacion.
  * Define todas las rutas disponibles y que componente renderiza cada una.
- * Las rutas /lobby y /game son temporales hasta construir esas pantallas.
  */
 
 import { BrowserRouter, Routes, Route } from 'react-router-dom'
@@ -11,14 +10,10 @@ import Login from './pages/Login'
 import ComoFunciona from './pages/ComoFunciona'
 import Percepcion from './pages/Percepcion'
 import Contacto from './pages/Contacto'
+import Moderator from './pages/Moderator'
+import Lobby from './pages/Lobby'
 
-// Paginas temporales mientras se construyen
-const Lobby = () => (
-  <div className="min-h-screen bg-synergy-black flex items-center justify-center">
-    <p className="font-display text-white text-2xl">Lobby — en construccion</p>
-  </div>
-)
-
+// Pagina temporal del tablero hasta construir esa pantalla
 const Game = () => (
   <div className="min-h-screen bg-synergy-black flex items-center justify-center">
     <p className="font-display text-white text-2xl">Tablero — en construccion</p>
@@ -34,8 +29,9 @@ function App() {
         <Route path="/como-funciona" element={<ComoFunciona />} />
         <Route path="/percepcion"    element={<Percepcion />} />
         <Route path="/contacto"      element={<Contacto />} />
-        <Route path="/lobby"         element={<Lobby />} />
-        <Route path="/game"          element={<Game />} />
+        <Route path="/moderator"     element={<Moderator />} />
+        <Route path="/lobby/:code"   element={<Lobby />} />
+        <Route path="/game/:code"    element={<Game />} />
       </Routes>
     </BrowserRouter>
   )
