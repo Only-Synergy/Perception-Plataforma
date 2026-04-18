@@ -8,7 +8,7 @@
  */
 
 import { useState, useEffect } from 'react'
-import { useParams, useNavigate } from 'react-router-dom'
+import { useParams, useNavigate, Link } from 'react-router-dom'
 import { useAuth } from '../context/AuthContext'
 import { useSocket } from '../hooks/useSocket'
 
@@ -126,11 +126,28 @@ export default function Lobby() {
 
       <div className="w-full max-w-lg relative z-10 animate-fade-up">
 
-        {/* Header */}
-        <div className="text-center mb-8">
-          <p className="font-mono text-xs text-synergy-muted tracking-widest uppercase mb-2">
+        {/* Navegacion superior: boton regresar (izquierda) */}
+        <div className="flex items-center justify-between mb-8">
+          {/* Boton regresar — ghost secundario, flecha visible, baja jerarquia visual */}
+          <Link
+            to={isModerator ? '/moderator' : '/player'}
+            className="inline-flex items-center gap-2 px-3 py-2 rounded-sm border border-synergy-border text-synergy-muted hover:border-synergy-red/40 hover:text-synergy-nav-active transition-all duration-200 group"
+          >
+            <svg className="w-4 h-4 transition-transform group-hover:-translate-x-1" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
+              <path strokeLinecap="round" strokeLinejoin="round" d="M10.5 19.5L3 12m0 0l7.5-7.5M3 12h18" />
+            </svg>
+            <span className="font-mono text-xs tracking-widest uppercase">
+              {isModerator ? 'Mis sesiones' : 'Mi perfil'}
+            </span>
+          </Link>
+
+          <p className="font-mono text-xs text-synergy-muted tracking-widest uppercase">
             {isModerator ? 'Moderador' : 'Jugador'} · Sala de espera
           </p>
+        </div>
+
+        {/* Titulo */}
+        <div className="text-center mb-8">
           <h1 className="font-display font-black text-3xl text-white">
             {isModerator ? 'Comparte el codigo' : 'Esperando al moderador'}
           </h1>

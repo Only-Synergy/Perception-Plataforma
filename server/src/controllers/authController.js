@@ -94,35 +94,46 @@ export const login = async (req, res) => {
   }
 }
 
-// Unirse como jugador con código de sesión
+// Unirse como jugador autenticado a una sesion con codigo
+// Requiere JWT de jugador registrado (verifyToken en la ruta)
 export const joinAsPlayer = async (req, res) => {
-  const { code, name } = req.body
+  const { code } = req.body
+  const playerId = req.user.id
+  const playerUsername = req.user.username
 
-  if (!code || !name) {
-    return res.status(400).json({ error: 'Código y nombre requeridos' })
+  if (!code) {
+    return res.status(400).json({ error: 'Codigo de sesion requerido' })
   }
 
   try {
-    // Verificar que la sesión existe y está en espera
+    // Verificar que la sesion existe y esta en espera
     const sessionResult = await pool.query(
       `SELECT * FROM game_sessions WHERE code = $1 AND status = 'waiting'`,
       [code.toUpperCase()]
     )
 
     if (sessionResult.rows.length === 0) {
-      return res.status(404).json({ error: 'Sesión no encontrada o ya iniciada' })
+      return res.status(404).json({ error: 'Sesion no encontrada o ya iniciada' })
     }
 
     const session = sessionResult.rows[0]
 
-    // Verificar cuántos jugadores hay por color y asignar
+    // Evitar que el mismo jugador se una dos veces a la misma sesion
+    const alreadyJoined = await pool.query(
+      `SELECT id FROM session_players WHERE session_id = $1 AND player_id = $2`,
+      [session.id, playerId]
+    )
+    if (alreadyJoined.rows.length > 0) {
+      return res.status(409).json({ error: 'Ya estas en esta sesion' })
+    }
+
+    // Asignar color disponible (max 4 jugadores por color)
     const colors = ['yellow', 'blue', 'red', 'green', 'purple', 'gray']
     let assignedColor = null
 
     for (const color of colors) {
       const count = await pool.query(
-        `SELECT COUNT(*) FROM session_players
-         WHERE session_id = $1 AND color = $2`,
+        `SELECT COUNT(*) FROM session_players WHERE session_id = $1 AND color = $2`,
         [session.id, color]
       )
       if (parseInt(count.rows[0].count) < 4) {
@@ -132,33 +143,40 @@ export const joinAsPlayer = async (req, res) => {
     }
 
     if (!assignedColor) {
-      return res.status(400).json({ error: 'La sesión está completa (24 jugadores)' })
+      return res.status(400).json({ error: 'La sesion esta completa (24 jugadores)' })
     }
 
-    // Crear jugador
+    // Insertar jugador en la sesion vinculado a su cuenta
     const playerResult = await pool.query(
-      `INSERT INTO session_players (session_id, name, color)
-       VALUES ($1, $2, $3)
+      `INSERT INTO session_players (session_id, name, color, player_id)
+       VALUES ($1, $2, $3, $4)
        RETURNING *`,
-      [session.id, name, assignedColor]
+      [session.id, playerUsername, assignedColor, playerId]
     )
 
-    const player = playerResult.rows[0]
+    const sessionPlayer = playerResult.rows[0]
 
     // Crear estado financiero inicial
     await pool.query(
       `INSERT INTO financial_statements (session_player_id) VALUES ($1)`,
-      [player.id]
+      [sessionPlayer.id]
     )
 
-    // Token temporal para el jugador
+    // Token de sesion con color asignado para uso en el lobby y el juego
     const token = jwt.sign(
-      { id: player.id, name: player.name, role: 'player', sessionId: session.id, color: assignedColor },
+      {
+        id: playerId,
+        username: playerUsername,
+        role: 'player',
+        sessionPlayerId: sessionPlayer.id,
+        sessionId: session.id,
+        color: assignedColor
+      },
       process.env.JWT_SECRET,
       { expiresIn: '12h' }
     )
 
-    res.status(201).json({ player, session, token })
+    res.status(201).json({ sessionPlayer, session, token })
   } catch (err) {
     console.error(err)
     res.status(500).json({ error: 'Error interno del servidor' })

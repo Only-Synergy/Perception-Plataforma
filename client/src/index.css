@@ -8,15 +8,15 @@
 html { scroll-behavior: smooth; }
 
 body {
-  background-color: #0A0A0A;
-  color: #F5F5F5;
+  background-color: #1a262b;
+  color: #e6e7e8;
   font-family: 'DM Sans', sans-serif;
   overflow-x: hidden;
   -webkit-font-smoothing: antialiased;
 }
 
 ::-webkit-scrollbar { width: 6px; }
-::-webkit-scrollbar-track { background: #111; }
+::-webkit-scrollbar-track { background: #152028; }
 ::-webkit-scrollbar-thumb { background: #C41230; border-radius: 3px; }
 ::selection { background: rgba(196,18,48,0.4); color: #fff; }
 

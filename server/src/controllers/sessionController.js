@@ -1,16 +1,18 @@
 /*
  * sessionController.js
- * Maneja las operaciones sobre las sesiones de juego:
+ * Maneja las operaciones CRUD sobre las sesiones de juego:
  *   - createSession: genera una nueva sesion con codigo unico de 6 caracteres
- *   - getSession: obtiene los datos de una sesion y la lista de jugadores en ella
- *   - startSession: cambia el estado de la sesion de 'waiting' a 'active'
- *   - getModeratorSessions: lista todas las sesiones creadas por el moderador autenticado
- * Solo los moderadores pueden crear e iniciar sesiones.
+ *   - getSession: obtiene los datos de una sesion y la lista de jugadores
+ *   - updateSession: actualiza ciclo/nivel economico de una sesion en espera
+ *   - deleteSession: elimina una sesion que aun no ha iniciado
+ *   - startSession: cambia el estado de waiting a active
+ *   - getModeratorSessions: lista todas las sesiones del moderador autenticado
+ * Solo los moderadores pueden crear, modificar, eliminar e iniciar sesiones.
  */
 
 import pool from '../config/db.js'
 
-// Generar código único de 6 caracteres
+// Generar codigo unico de 6 caracteres
 const generateCode = async () => {
   const chars = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789'
   let code, exists
@@ -29,7 +31,7 @@ const generateCode = async () => {
   return code
 }
 
-// Crear sesión
+// Crear sesion
 export const createSession = async (req, res) => {
   try {
     const code = await generateCode()
@@ -44,11 +46,11 @@ export const createSession = async (req, res) => {
     res.status(201).json({ session: result.rows[0] })
   } catch (err) {
     console.error(err)
-    res.status(500).json({ error: 'Error creando la sesión' })
+    res.status(500).json({ error: 'Error creando la sesion' })
   }
 }
 
-// Obtener sesión con sus jugadores
+// Obtener sesion con su lista de jugadores
 export const getSession = async (req, res) => {
   const { code } = req.params
 
@@ -59,7 +61,7 @@ export const getSession = async (req, res) => {
     )
 
     if (sessionResult.rows.length === 0) {
-      return res.status(404).json({ error: 'Sesión no encontrada' })
+      return res.status(404).json({ error: 'Sesion no encontrada' })
     }
 
     const session = sessionResult.rows[0]
@@ -78,34 +80,106 @@ export const getSession = async (req, res) => {
     })
   } catch (err) {
     console.error(err)
-    res.status(500).json({ error: 'Error obteniendo la sesión' })
+    res.status(500).json({ error: 'Error obteniendo la sesion' })
   }
 }
 
-// Iniciar sesión (cambiar status a 'active')
+// Actualizar ciclo y/o nivel economico — solo en sesiones en espera
+export const updateSession = async (req, res) => {
+  const { code } = req.params
+  const { economic_cycle, economic_level } = req.body
+
+  const validCycles = ['positive', 'negative']
+  const validLevels = ['high', 'rising', 'falling', 'low']
+
+  if (economic_cycle && !validCycles.includes(economic_cycle)) {
+    return res.status(400).json({ error: 'Ciclo economico invalido' })
+  }
+  if (economic_level && !validLevels.includes(economic_level)) {
+    return res.status(400).json({ error: 'Nivel economico invalido' })
+  }
+  if (!economic_cycle && !economic_level) {
+    return res.status(400).json({ error: 'Se requiere al menos un campo para actualizar' })
+  }
+
+  try {
+    // Construir SET dinamico con solo los campos enviados
+    const fields = []
+    const values = []
+    let idx = 1
+
+    if (economic_cycle) { fields.push(`economic_cycle = $${idx++}`); values.push(economic_cycle) }
+    if (economic_level) { fields.push(`economic_level = $${idx++}`); values.push(economic_level) }
+    fields.push(`updated_at = NOW()`)
+
+    values.push(code.toUpperCase(), req.user.id)
+
+    const result = await pool.query(
+      `UPDATE game_sessions
+       SET ${fields.join(', ')}
+       WHERE code = $${idx} AND moderator_id = $${idx + 1} AND status = 'waiting'
+       RETURNING *`,
+      values
+    )
+
+    if (result.rows.length === 0) {
+      return res.status(404).json({ error: 'Sesion no encontrada, sin permisos, o ya iniciada' })
+    }
+
+    res.json({ session: result.rows[0] })
+  } catch (err) {
+    console.error(err)
+    res.status(500).json({ error: 'Error actualizando la sesion' })
+  }
+}
+
+// Eliminar sesion — solo si esta en espera y pertenece al moderador
+export const deleteSession = async (req, res) => {
+  const { code } = req.params
+
+  try {
+    const result = await pool.query(
+      `DELETE FROM game_sessions
+       WHERE code = $1 AND moderator_id = $2 AND status = 'waiting'
+       RETURNING id`,
+      [code.toUpperCase(), req.user.id]
+    )
+
+    if (result.rows.length === 0) {
+      return res.status(404).json({ error: 'Sesion no encontrada, sin permisos, o ya iniciada' })
+    }
+
+    res.json({ message: 'Sesion eliminada correctamente' })
+  } catch (err) {
+    console.error(err)
+    res.status(500).json({ error: 'Error eliminando la sesion' })
+  }
+}
+
+// Iniciar sesion (waiting -> active)
 export const startSession = async (req, res) => {
   const { code } = req.params
 
   try {
     const result = await pool.query(
       `UPDATE game_sessions SET status = 'active', updated_at = NOW()
-       WHERE code = $1 AND moderator_id = $2
+       WHERE code = $1 AND moderator_id = $2 AND status = 'waiting'
        RETURNING *`,
       [code.toUpperCase(), req.user.id]
     )
 
     if (result.rows.length === 0) {
-      return res.status(404).json({ error: 'Sesión no encontrada o sin permisos' })
+      return res.status(404).json({ error: 'Sesion no encontrada, sin permisos, o ya iniciada' })
     }
 
     res.json({ session: result.rows[0] })
   } catch (err) {
     console.error(err)
-    res.status(500).json({ error: 'Error iniciando la sesión' })
+    res.status(500).json({ error: 'Error iniciando la sesion' })
   }
 }
 
-// Obtener sesiones del moderador
+// Listar sesiones del moderador autenticado
 export const getModeratorSessions = async (req, res) => {
   try {
     const result = await pool.query(

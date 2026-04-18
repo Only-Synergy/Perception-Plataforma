@@ -44,7 +44,9 @@ export default function Navbar() {
               key={to}
               to={to}
               className={`font-body text-sm tracking-wide transition-colors duration-200 ${
-                location.pathname === to ? 'text-white' : 'text-synergy-muted hover:text-white'
+                location.pathname === to
+                  ? 'text-synergy-nav-active'
+                  : 'text-synergy-nav-inactive hover:text-synergy-nav-active'
               }`}
             >
               {label}

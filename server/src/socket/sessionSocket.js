@@ -121,16 +121,23 @@ export const registerSessionSocket = (io) => {
       }
     })
 
-    // El moderador establece el ciclo economico inicial
-    socket.on('cycle:set', ({ cycle }) => {
+    // El moderador establece el ciclo economico — persiste en DB y notifica a todos
+    socket.on('cycle:set', async ({ cycle }) => {
       const { user, code } = socket.data
 
       if (!user || user.role !== 'moderator' || !code) return
-
-      // Solo ciclos validos
       if (!['positive', 'negative'].includes(cycle)) return
 
-      // Transmitir a todos en la room
+      try {
+        await pool.query(
+          `UPDATE game_sessions SET economic_cycle = $1, updated_at = NOW()
+           WHERE code = $2 AND status = 'waiting'`,
+          [cycle, code]
+        )
+      } catch (err) {
+        console.error('Error guardando ciclo economico:', err)
+      }
+
       io.to(code).emit('cycle:updated', { cycle })
     })
 

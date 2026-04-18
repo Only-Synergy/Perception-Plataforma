@@ -9,6 +9,7 @@
 import { Router } from 'express'
 import rateLimit from 'express-rate-limit'
 import { register, login, joinAsPlayer } from '../controllers/authController.js'
+import { verifyToken } from '../middleware/auth.js'
 
 const router = Router()
 
@@ -30,6 +31,6 @@ const joinLimiter = rateLimit({
 
 router.post('/register', register)
 router.post('/login', loginLimiter, login)
-router.post('/join', joinLimiter, joinAsPlayer)
+router.post('/join', joinLimiter, verifyToken, joinAsPlayer)
 
 export default router

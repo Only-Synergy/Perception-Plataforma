@@ -16,52 +16,101 @@ actual que corría en PowerPoint vía Zoom con movimientos manuales.
 perception-platform/
 ├── client/          # React + Vite (frontend, puerto 5173)
 │   └── src/
-│       ├── pages/        # Home, Login, ComoFunciona, Percepcion, Contacto
+│       ├── pages/        # Home, Login, ComoFunciona, Percepcion, Contacto,
+│       │                 # Moderator, Player, PlayerRegister, Lobby
 │       ├── components/   # layout/ y ui/ — Navbar, Hero, secciones
 │       ├── context/      # AuthContext.jsx — estado global de autenticación
+│       ├── hooks/        # useSocket.js — conexión Socket.io con JWT en handshake
 │       └── services/     # api.js — capa centralizada de llamadas al backend
-└── server/          # Node.js + Express (backend, puerto 3001)
+└── server/          # Node.js + Express + Socket.io (backend, puerto 3001)
     └── src/
         ├── config/       # db.js — pool de conexión a PostgreSQL
-        ├── controllers/  # authController.js, sessionController.js
-        ├── middleware/   # auth.js — verificación JWT y control de roles
-        └── routes/       # authRoutes.js, sessionRoutes.js
+        ├── controllers/  # authController.js, sessionController.js, playerController.js
+        ├── middleware/   # auth.js — verifyToken y verifyModerator
+        ├── routes/       # authRoutes.js, sessionRoutes.js, playerRoutes.js
+        └── socket/       # sessionSocket.js — lógica de rooms en tiempo real
 
 ## Base de datos — PostgreSQL en Supabase
 Tablas implementadas:
 - users: moderadores con contraseña encriptada en bcrypt
+- players: jugadores registrados con username y contraseña encriptada
 - game_sessions: sesiones con código único de 6 caracteres y estado (waiting/active/finished)
 - session_players: jugadores por sesión, color asignado automáticamente (6 colores, max 4 por color)
-- financial_statements: estado financiero individual por jugador
+                   tiene FK player_id → players.id para vincular cuenta con participación
+- financial_statements: estado financiero individual por jugador de sesión
 
 ## API REST implementada
-POST   /api/auth/register          — registro de moderador
-POST   /api/auth/login             — login, retorna JWT (7 días)
-POST   /api/auth/join              — jugador se une con código, retorna JWT (12 horas)
-POST   /api/sessions               — crear sesión (requiere rol moderator)
-GET    /api/sessions/my-sessions   — sesiones del moderador autenticado
-GET    /api/sessions/:code         — datos de sesión con lista de jugadores
-PATCH  /api/sessions/:code/start   — cambiar estado de waiting a active
 
-## Estado actual del desarrollo
-Actividades completadas (1-7):
-- Análisis de requerimientos y definición de arquitectura
-- Configuración del entorno y repositorio en GitHub (organización Only Synergy)
-- Diseño e implementación de todas las páginas del frontend informativo
-- Implementación del backend con Express, rutas y controladores
-- Diseño del esquema de base de datos y configuración en Supabase
-- Sistema de autenticación JWT completo para moderadores y jugadores
-- Integración frontend-backend con capa de servicios y AuthContext
+### Moderadores
 
-En proceso (Actividad 8):
-- Integración de Socket.io para comunicación en tiempo real
-- Desarrollo del Lobby de sesiones
+POST   /api/auth/register              — registro de moderador
+POST   /api/auth/login                 — login moderador, retorna JWT (7 días)
+POST   /api/auth/join                  — jugador autenticado se une con código (requiere JWT de player)
+POST   /api/sessions                   — crear sesión (requiere rol moderator)
+GET    /api/sessions/my-sessions       — sesiones del moderador autenticado
+GET    /api/sessions/:code             — datos de sesión con lista de jugadores
+PATCH  /api/sessions/:code/start       — cambiar estado de waiting a active
 
-Siguiente paso inmediato:
-- Agregar Socket.io al servidor en src/index.js
-- Crear src/socket/sessionSocket.js con la lógica de rooms
-- Crear client/src/hooks/useSocket.js para el cliente
-- Construir client/src/pages/Lobby.jsx
+### Jugadores registrados
+
+POST   /api/players/register           — crear cuenta de jugador (username + password)
+POST   /api/players/login              — login jugador, retorna JWT (12 horas)
+GET    /api/players/me                 — perfil e historial de partidas del jugador autenticado
+
+## Socket.io — eventos del lobby
+
+Autenticación: JWT verificado en el handshake (io.use()) — conexiones sin token son rechazadas.
+
+Cliente → Servidor:
+  lobby:join      { code }          — unirse a la room de la sesión
+  lobby:leave                       — salir del lobby voluntariamente
+  session:start                     — moderador inicia la partida (actualiza DB)
+  cycle:set       { cycle }         — moderador establece ciclo económico (positive/negative)
+
+Servidor → Cliente:
+  lobby:state     { session, players }   — estado completo al conectarse
+  player:joined   { id, name, color }    — nuevo jugador entró
+  player:left     { id, name }           — jugador se desconectó
+  session:started { code }               — partida iniciada, redirigir a /game/:code
+  cycle:updated   { cycle }              — ciclo económico actualizado
+  session:error   { message }            — error de sesión
+
+## Flujos de usuario implementados
+
+### Moderador
+
+1. /login (tab Moderador) → email + contraseña → /moderator
+2. /moderator → crear sesión → /lobby/:code
+3. /lobby/:code → ver jugadores en tiempo real, seleccionar ciclo, iniciar partida → /game/:code
+
+### Jugador
+1. /player/register → username + contraseña → /player
+2. /login (tab Jugador) → username + contraseña → /player
+3. /player → ingresar código → /lobby/:code (se une con JWT de jugador)
+4. /lobby/:code → ver ficha asignada y jugadores en espera → al iniciar: /game/:code
+
+## Seguridad implementada
+- helmet: headers HTTP de seguridad (X-Frame-Options, HSTS, Content-Type, etc.)
+- express-rate-limit: /login (10 intentos/15 min), /join y /players/* (10/15 min)
+- JWT verificado en handshake de Socket.io — sin acceso a rooms sin autenticar
+- CORS explícito: origin, methods, allowedHeaders — producción usa CLIENT_URL del env
+- Queries parametrizadas ($1, $2) en todas las operaciones de DB — sin concatenación
+- bcrypt para contraseñas de moderadores y jugadores (rounds: 10)
+
+## Paleta de colores (Tailwind — prefijo synergy-)
+- black:        #1a262b  — fondo principal
+- dark:         #152028  — inputs y superficies internas
+- card:         #1f2f36  — tarjetas y paneles
+- border:       #2d4048  — bordes y separadores
+- muted:        #a4a7a8  — texto secundario
+- light:        #e6e7e8  — texto de cuerpo principal
+- nav-active:   #d1d1d1  — página activa en el menú
+- nav-inactive: #a4a7a8  — páginas inactivas en el menú
+- red:          #C41230  — acento principal (accent color)
+- crimson:      #DC143C  — hover del acento
+
+Fuentes actuales (Google Fonts): Playfair Display (display), DM Sans (body), JetBrains Mono (mono).
+Pendiente: evaluar cambio a fuentes similares a Helvetica World y Calibri.
 
 ## Convenciones de código
 - Comentario de cabecera en cada archivo explicando su propósito
@@ -71,6 +120,28 @@ Siguiente paso inmediato:
 - Mensajes al usuario y comentarios en español
 - Nombres de variables y funciones en inglés (camelCase)
 - Módulos ES (import/export), no CommonJS (require)
+
+## UX — botones de navegación
+- Botón regresar: ghost con borde (border-synergy-border), ícono flecha ←, hover sutil azulado
+  Clases: `border border-synergy-border text-synergy-muted hover:border-synergy-red/40 hover:text-synergy-nav-active`
+- Botón cerrar sesión: ghost destructivo, ícono salida + texto "Salir", hover rojo
+  Clases: `border border-synergy-border text-synergy-muted hover:border-red-700/50 hover:text-red-400`
+
+## Estado actual del desarrollo
+Actividades completadas (1-8):
+- Análisis de requerimientos y definición de arquitectura
+- Configuración del entorno y repositorio en GitHub (organización Only Synergy)
+- Diseño e implementación de todas las páginas del frontend informativo
+- Implementación del backend con Express, rutas y controladores
+- Diseño del esquema de base de datos y configuración en Supabase
+- Sistema de autenticación JWT completo para moderadores y jugadores registrados
+- Integración frontend-backend con capa de servicios y AuthContext
+- Socket.io integrado — lobby en tiempo real, cuentas de jugador, panel de moderador
+
+Siguiente paso (Actividad 9):
+- Construir el tablero de juego en /game/:code
+- Implementar la lógica de turnos y movimiento de fichas
+- Conectar el estado financiero con los eventos del tablero
 
 ## Mecánica del juego — contexto de negocio
 Tablero:
@@ -101,8 +172,10 @@ Estado financiero por jugador:
 Server (.env):
   PORT=3001
   DATABASE_URL=postgresql://...supabase...
-  JWT_SECRET=...
+  JWT_SECRET=...                        (minimo 64 caracteres aleatorios)
   NODE_ENV=development
+  CLIENT_URL=https://...               (solo producción — para CORS)
 
 Client (.env):
   VITE_API_URL=http://localhost:3001/api
+  VITE_SOCKET_URL=http://localhost:3001

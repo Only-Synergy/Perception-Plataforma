@@ -1,13 +1,13 @@
 /*
  * AuthContext.jsx
  * Contexto global de autenticacion.
+ * Soporta dos tipos de usuario: moderador (email + contrasena) y jugador (username + contrasena).
  * Guarda el usuario y token activos en memoria y en localStorage.
- * Expone las funciones login, join y logout para ser usadas desde cualquier componente.
  * Al cargar la app, intenta recuperar la sesion guardada del navegador.
  */
 
 import { createContext, useContext, useState, useEffect } from 'react'
-import { authService } from '../services/api'
+import { authService, playerService } from '../services/api'
 
 const AuthContext = createContext(null)
 
@@ -16,7 +16,6 @@ export const AuthProvider = ({ children }) => {
   const [token, setToken] = useState(null)
   const [loading, setLoading] = useState(true)
 
-  // Al iniciar la app, recupera la sesion guardada si existe
   useEffect(() => {
     const savedToken = localStorage.getItem('token')
     const savedUser = localStorage.getItem('user')
@@ -29,7 +28,6 @@ export const AuthProvider = ({ children }) => {
     setLoading(false)
   }, [])
 
-  // Guarda token y usuario en estado y localStorage
   const saveSession = (userData, tokenData) => {
     setUser(userData)
     setToken(tokenData)
@@ -37,22 +35,36 @@ export const AuthProvider = ({ children }) => {
     localStorage.setItem('user', JSON.stringify(userData))
   }
 
-  // Login para moderadores
+  // Login de moderador
   const login = async (email, password) => {
     const data = await authService.login(email, password)
     saveSession(data.user, data.token)
     return data
   }
 
-  // Unirse como jugador
-  const join = async (code, name) => {
-    const data = await authService.join(code, name)
-    // Guardamos al jugador como usuario activo
+  // Registro de jugador — crea cuenta y guarda sesion
+  const registerPlayer = async (username, password) => {
+    const data = await playerService.register(username, password)
     saveSession({ ...data.player, role: 'player' }, data.token)
     return data
   }
 
-  // Cierra la sesion y limpia el almacenamiento
+  // Login de jugador registrado
+  const loginPlayer = async (username, password) => {
+    const data = await playerService.login(username, password)
+    saveSession({ ...data.player, role: 'player' }, data.token)
+    return data
+  }
+
+  // Unirse a una sesion con codigo — requiere jugador autenticado
+  // El token ya esta en localStorage y se adjunta automaticamente en api.js
+  const join = async (code) => {
+    const data = await authService.join(code)
+    // Actualizar el token con el color asignado para uso en el socket
+    saveSession(user, data.token)
+    return data
+  }
+
   const logout = () => {
     setUser(null)
     setToken(null)
@@ -61,13 +73,12 @@ export const AuthProvider = ({ children }) => {
   }
 
   return (
-    <AuthContext.Provider value={{ user, token, loading, login, join, logout }}>
+    <AuthContext.Provider value={{ user, token, loading, login, loginPlayer, registerPlayer, join, logout }}>
       {children}
     </AuthContext.Provider>
   )
 }
 
-// Hook para usar el contexto de auth en cualquier componente
 export const useAuth = () => {
   const context = useContext(AuthContext)
   if (!context) throw new Error('useAuth debe usarse dentro de AuthProvider')

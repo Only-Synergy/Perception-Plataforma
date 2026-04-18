@@ -13,6 +13,7 @@ import helmet from 'helmet'
 import dotenv from 'dotenv'
 import authRoutes from './routes/authRoutes.js'
 import sessionRoutes from './routes/sessionRoutes.js'
+import playerRoutes from './routes/playerRoutes.js'
 import { registerSessionSocket } from './socket/sessionSocket.js'
 
 dotenv.config()
@@ -51,6 +52,7 @@ registerSessionSocket(io)
 // Rutas
 app.use('/api/auth', authRoutes)
 app.use('/api/sessions', sessionRoutes)
+app.use('/api/players', playerRoutes)
 
 // Health check
 app.get('/api/health', (req, res) => {
