@@ -1,0 +1,165 @@
+/*
+ * Game.jsx
+ * Tablero de juego en tiempo real.
+ * Layout: panel financiero (izq) | tablero SVG circular (centro) | panel de turno (der)
+ * Solo accesible cuando la sesion esta activa.
+ */
+
+import { useState, useEffect } from 'react'
+import { useParams, useNavigate } from 'react-router-dom'
+import { useAuth } from '../context/AuthContext'
+import { useSocket } from '../hooks/useSocket'
+import GameBoard from '../components/game/GameBoard'
+import FinancialPanel from '../components/game/FinancialPanel'
+import TurnPanel from '../components/game/TurnPanel'
+
+export default function Game() {
+  const { code } = useParams()
+  const { user, token } = useAuth()
+  const navigate = useNavigate()
+  const { socket, connected } = useSocket()
+
+  const [session, setSession]   = useState(null)
+  const [players, setPlayers]   = useState([])
+  const [myPlayer, setMyPlayer] = useState(null)
+  const [error, setError]       = useState('')
+
+  useEffect(() => {
+    if (!user || !token) navigate('/login')
+  }, [user, token, navigate])
+
+  useEffect(() => {
+    if (!socket || !code) return
+
+    socket.emit('lobby:join', { code })
+
+    socket.on('lobby:state', ({ session: s, players: p }) => {
+      setSession(s)
+      setPlayers(p)
+      // Buscar al jugador por session_players.id (no players.id)
+      if (user.role === 'player') {
+        setMyPlayer(p.find(pl => pl.id === user.sessionPlayerId) || null)
+      }
+    })
+
+    socket.on('player:joined', (player) => {
+      setPlayers(prev => prev.some(p => p.id === player.id) ? prev : [...prev, player])
+    })
+
+    socket.on('player:left', ({ id }) => {
+      setPlayers(prev => prev.filter(p => p.id !== id))
+    })
+
+    socket.on('session:error', ({ message }) => setError(message))
+
+    // Re-unirse a la room al reconectar para restaurar el estado
+    socket.on('connect', () => socket.emit('lobby:join', { code }))
+
+    return () => {
+      socket.off('lobby:state')
+      socket.off('player:joined')
+      socket.off('player:left')
+      socket.off('session:error')
+      socket.off('connect')
+    }
+  }, [socket, code, user])
+
+  if (error) {
+    return (
+      <div className="min-h-screen bg-synergy-black flex items-center justify-center">
+        <div className="bg-red-900/20 border border-red-700/40 rounded-sm px-6 py-4 text-center">
+          <p className="font-body text-red-400 mb-3">{error}</p>
+          <button
+            onClick={() => navigate(user?.role === 'moderator' ? '/moderator' : '/player')}
+            className="font-mono text-xs text-synergy-muted hover:text-white border border-synergy-border rounded-sm px-4 py-2 transition-colors tracking-widest uppercase"
+          >
+            Regresar
+          </button>
+        </div>
+      </div>
+    )
+  }
+
+  return (
+    <div className="h-screen bg-synergy-black flex flex-col overflow-hidden">
+
+      {/* Barra superior */}
+      <header className="flex-shrink-0 h-12 bg-synergy-card border-b border-synergy-border flex items-center justify-between px-6">
+        <div className="flex items-center gap-4">
+          <span className="font-mono text-xs text-synergy-muted tracking-widest uppercase">
+            Perception
+          </span>
+          <span className="font-mono text-sm font-bold text-white tracking-[0.2em]">
+            {code}
+          </span>
+          <span className={`w-2 h-2 rounded-full ${connected ? 'bg-green-400' : 'bg-red-500'}`} />
+        </div>
+
+        {session && (
+          <div className="flex items-center gap-2">
+            <span className="font-mono text-xs text-synergy-muted tracking-widest uppercase">
+              Ciclo:
+            </span>
+            <span className={`font-mono text-xs font-bold tracking-widest uppercase ${
+              session.economic_cycle === 'positive' ? 'text-green-400' : 'text-red-400'
+            }`}>
+              {session.economic_cycle === 'positive' ? 'Positivo' : 'Negativo'}
+            </span>
+            <span className="font-mono text-xs text-synergy-border mx-1">·</span>
+            <span className="font-mono text-xs text-synergy-muted">
+              {session.economic_level === 'high'    ? 'Alto'      :
+               session.economic_level === 'rising'  ? 'En Alza'   :
+               session.economic_level === 'falling' ? 'A la Baja' : 'Bajo'}
+            </span>
+          </div>
+        )}
+
+        <div className="flex items-center gap-3">
+          <span className="font-body text-xs text-synergy-muted">
+            {user?.role === 'moderator' ? user.name : myPlayer?.name || user?.username}
+          </span>
+          <button
+            onClick={() => navigate(user?.role === 'moderator' ? '/moderator' : '/player')}
+            className="flex items-center gap-1.5 px-3 py-1.5 rounded-sm border border-synergy-border text-synergy-muted hover:border-synergy-red/40 hover:text-synergy-nav-active transition-all duration-200 group"
+            title="Salir del tablero"
+          >
+            <svg className="w-3.5 h-3.5 transition-transform group-hover:-translate-x-0.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
+              <path strokeLinecap="round" strokeLinejoin="round" d="M10.5 19.5L3 12m0 0l7.5-7.5M3 12h18" />
+            </svg>
+            <span className="font-mono text-xs tracking-widest uppercase">Salir</span>
+          </button>
+        </div>
+      </header>
+
+      {/* Contenido principal — tres columnas */}
+      <div className="flex-1 flex overflow-hidden">
+
+        {/* Panel izquierdo — estado financiero */}
+        <aside className="w-72 flex-shrink-0 border-r border-synergy-border bg-synergy-card overflow-y-auto">
+          <FinancialPanel player={myPlayer} isModerator={user?.role === 'moderator'} players={players} />
+        </aside>
+
+        {/* Tablero central */}
+        <main className="flex-1 flex items-center justify-center bg-synergy-black p-4 min-w-0">
+          <GameBoard
+            session={session}
+            players={players}
+            myPlayer={myPlayer}
+            isModerator={user?.role === 'moderator'}
+          />
+        </main>
+
+        {/* Panel derecho — turno y dados */}
+        <aside className="w-64 flex-shrink-0 border-l border-synergy-border bg-synergy-card overflow-y-auto">
+          <TurnPanel
+            socket={socket}
+            session={session}
+            players={players}
+            myPlayer={myPlayer}
+            isModerator={user?.role === 'moderator'}
+          />
+        </aside>
+      </div>
+    </div>
+  )
+}

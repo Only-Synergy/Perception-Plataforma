@@ -2,7 +2,7 @@
  * AuthContext.jsx
  * Contexto global de autenticacion.
  * Soporta dos tipos de usuario: moderador (email + contrasena) y jugador (username + contrasena).
- * Guarda el usuario y token activos en memoria y en localStorage.
+ * Guarda el usuario y token activos en memoria y en sessionStorage.
  * Al cargar la app, intenta recuperar la sesion guardada del navegador.
  */
 
@@ -17,8 +17,8 @@ export const AuthProvider = ({ children }) => {
   const [loading, setLoading] = useState(true)
 
   useEffect(() => {
-    const savedToken = localStorage.getItem('token')
-    const savedUser = localStorage.getItem('user')
+    const savedToken = sessionStorage.getItem('token')
+    const savedUser = sessionStorage.getItem('user')
 
     if (savedToken && savedUser) {
       setToken(savedToken)
@@ -31,8 +31,8 @@ export const AuthProvider = ({ children }) => {
   const saveSession = (userData, tokenData) => {
     setUser(userData)
     setToken(tokenData)
-    localStorage.setItem('token', tokenData)
-    localStorage.setItem('user', JSON.stringify(userData))
+    sessionStorage.setItem('token', tokenData)
+    sessionStorage.setItem('user', JSON.stringify(userData))
   }
 
   // Login de moderador
@@ -57,19 +57,25 @@ export const AuthProvider = ({ children }) => {
   }
 
   // Unirse a una sesion con codigo — requiere jugador autenticado
-  // El token ya esta en localStorage y se adjunta automaticamente en api.js
+  // El token ya esta en sessionStorage y se adjunta automaticamente en api.js
   const join = async (code) => {
     const data = await authService.join(code)
-    // Actualizar el token con el color asignado para uso en el socket
-    saveSession(user, data.token)
+    // Actualizar user con sessionPlayerId y color asignados en esta sesion
+    const updatedUser = {
+      ...user,
+      sessionPlayerId: data.sessionPlayer.id,
+      color:           data.sessionPlayer.color,
+      name:            data.sessionPlayer.name,
+    }
+    saveSession(updatedUser, data.token)
     return data
   }
 
   const logout = () => {
     setUser(null)
     setToken(null)
-    localStorage.removeItem('token')
-    localStorage.removeItem('user')
+    sessionStorage.removeItem('token')
+    sessionStorage.removeItem('user')
   }
 
   return (

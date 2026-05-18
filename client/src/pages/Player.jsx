@@ -82,7 +82,8 @@ export default function Player() {
 
     try {
       const data = await join(code.trim().toUpperCase())
-      navigate(`/lobby/${data.session.code}`)
+      const dest = data.session.status === 'active' ? '/game' : '/lobby'
+      navigate(`${dest}/${data.session.code}`)
     } catch (err) {
       setJoinError(err.message)
       setJoining(false)

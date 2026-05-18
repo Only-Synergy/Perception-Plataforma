@@ -17,7 +17,7 @@ export const useSocket = () => {
 
   useEffect(() => {
     // El token se envia en el handshake para autenticacion a nivel de conexion
-    const token = localStorage.getItem('token')
+    const token = sessionStorage.getItem('token')
 
     const newSocket = io(SOCKET_URL, {
       auth: { token }

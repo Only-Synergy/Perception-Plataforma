@@ -99,32 +99,55 @@ export const login = async (req, res) => {
 export const joinAsPlayer = async (req, res) => {
   const { code } = req.body
   const playerId = req.user.id
-  const playerUsername = req.user.username
 
   if (!code) {
     return res.status(400).json({ error: 'Codigo de sesion requerido' })
   }
 
   try {
-    // Verificar que la sesion existe y esta en espera
+    // Obtener username desde la DB — no confiar en el JWT que puede estar desactualizado
+    const playerRow = await pool.query(
+      'SELECT username FROM players WHERE id = $1', [playerId]
+    )
+    if (playerRow.rows.length === 0) {
+      return res.status(401).json({ error: 'Jugador no encontrado' })
+    }
+    const playerUsername = playerRow.rows[0].username
+
+    // Verificar que la sesion existe y no esta finalizada
     const sessionResult = await pool.query(
-      `SELECT * FROM game_sessions WHERE code = $1 AND status = 'waiting'`,
+      `SELECT * FROM game_sessions WHERE code = $1 AND status != 'finished'`,
       [code.toUpperCase()]
     )
 
     if (sessionResult.rows.length === 0) {
-      return res.status(404).json({ error: 'Sesion no encontrada o ya iniciada' })
+      return res.status(404).json({ error: 'Sesion no encontrada o ya finalizada' })
     }
 
     const session = sessionResult.rows[0]
 
-    // Evitar que el mismo jugador se una dos veces a la misma sesion
+    // Si el jugador ya esta en la sesion, devolver su registro existente para reconexion
     const alreadyJoined = await pool.query(
-      `SELECT id FROM session_players WHERE session_id = $1 AND player_id = $2`,
+      `SELECT id, session_id, name, color, position, perception_level, player_id, joined_at
+       FROM session_players
+       WHERE session_id = $1 AND player_id = $2`,
       [session.id, playerId]
     )
     if (alreadyJoined.rows.length > 0) {
-      return res.status(409).json({ error: 'Ya estas en esta sesion' })
+      const existing = alreadyJoined.rows[0]
+      const token = jwt.sign(
+        {
+          id: playerId,
+          username: playerUsername,
+          role: 'player',
+          sessionPlayerId: existing.id,
+          sessionId: session.id,
+          color: existing.color
+        },
+        process.env.JWT_SECRET,
+        { expiresIn: '12h' }
+      )
+      return res.json({ sessionPlayer: existing, session, token, reconnected: true })
     }
 
     // Asignar color disponible (max 4 jugadores por color)
@@ -146,10 +169,12 @@ export const joinAsPlayer = async (req, res) => {
       return res.status(400).json({ error: 'La sesion esta completa (24 jugadores)' })
     }
 
-    // Insertar jugador en la sesion vinculado a su cuenta
+    // Insertar jugador — ON CONFLICT evita duplicados si la constraint existe
     const playerResult = await pool.query(
       `INSERT INTO session_players (session_id, name, color, player_id)
        VALUES ($1, $2, $3, $4)
+       ON CONFLICT (session_id, player_id) DO UPDATE
+         SET name = EXCLUDED.name
        RETURNING *`,
       [session.id, playerUsername, assignedColor, playerId]
     )

@@ -51,8 +51,15 @@ export default function Lobby() {
   useEffect(() => {
     if (!socket || !code) return
 
-    socket.on('lobby:state', ({ players: currentPlayers }) => {
+    socket.on('lobby:state', ({ session: s, players: currentPlayers }) => {
+      // Si la sesion ya esta activa al conectarse, ir directo al tablero
+      if (s?.status === 'active') {
+        navigate(`/game/${s.code}`)
+        return
+      }
       setPlayers(currentPlayers)
+      // Sincronizar ciclo con el estado real del servidor
+      if (s?.economic_cycle) setCycle(s.economic_cycle)
     })
 
     socket.on('player:joined', (player) => {
@@ -80,6 +87,9 @@ export default function Lobby() {
       setStarting(false)
     })
 
+    // Re-unirse a la room al reconectar para restaurar el estado
+    socket.on('connect', () => socket.emit('lobby:join', { code }))
+
     socket.emit('lobby:join', { code })
 
     return () => {
@@ -90,6 +100,7 @@ export default function Lobby() {
       socket.off('session:started')
       socket.off('cycle:updated')
       socket.off('session:error')
+      socket.off('connect')
     }
   }, [socket, code, navigate])
 

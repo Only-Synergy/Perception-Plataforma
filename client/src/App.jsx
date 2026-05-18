@@ -14,13 +14,7 @@ import Moderator from './pages/Moderator'
 import Player from './pages/Player'
 import PlayerRegister from './pages/PlayerRegister'
 import Lobby from './pages/Lobby'
-
-// Pagina temporal del tablero hasta construir esa pantalla
-const Game = () => (
-  <div className="min-h-screen bg-synergy-black flex items-center justify-center">
-    <p className="font-display text-white text-2xl">Tablero — en construccion</p>
-  </div>
-)
+import Game from './pages/Game'
 
 function App() {
   return (

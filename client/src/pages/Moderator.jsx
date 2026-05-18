@@ -53,6 +53,13 @@ export default function Moderator() {
     loadSessions()
   }, [user])
 
+  // Refresca automaticamente para mantener conteo de jugadores y estados sincronizados
+  useEffect(() => {
+    if (!user || user.role !== 'moderator') return
+    const interval = setInterval(loadSessions, 15000)
+    return () => clearInterval(interval)
+  }, [user])
+
   const loadSessions = async () => {
     try {
       const data = await sessionService.getMySessions()
@@ -205,29 +212,38 @@ export default function Moderator() {
                     </div>
                   </div>
 
-                  {/* Acciones — solo en sesiones en espera */}
-                  {session.status === 'waiting' && editingCode !== session.code && (
+                  {/* Acciones — siempre visibles salvo que este en modo edicion */}
+                  {editingCode !== session.code && (
                     <div className="flex items-center gap-2 flex-shrink-0">
-                      {/* Entrar al lobby */}
-                      <button
-                        onClick={() => navigate(`/lobby/${session.code}`)}
-                        className="font-mono text-xs text-synergy-red hover:text-synergy-crimson transition-colors tracking-widest uppercase border border-synergy-red/30 hover:border-synergy-red/60 px-3 py-2 rounded-sm"
-                      >
-                        Entrar
-                      </button>
 
-                      {/* Editar ciclo/nivel */}
-                      <button
-                        onClick={() => startEdit(session)}
-                        className="p-2 rounded-sm border border-synergy-border text-synergy-muted hover:border-synergy-border hover:text-synergy-nav-active transition-all duration-200"
-                        title="Editar configuracion"
-                      >
-                        <svg className="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={1.8}>
-                          <path strokeLinecap="round" strokeLinejoin="round" d="M16.862 4.487l1.687-1.688a1.875 1.875 0 112.652 2.652L10.582 16.07a4.5 4.5 0 01-1.897 1.13L6 18l.8-2.685a4.5 4.5 0 011.13-1.897l8.932-8.931zm0 0L19.5 7.125M18 14v4.75A2.25 2.25 0 0115.75 21H5.25A2.25 2.25 0 013 18.75V8.25A2.25 2.25 0 015.25 6H10" />
-                        </svg>
-                      </button>
+                      {/* Entrar: lobby si waiting, tablero si active */}
+                      {session.status !== 'finished' && (
+                        <button
+                          onClick={() => navigate(
+                            session.status === 'active'
+                              ? `/game/${session.code}`
+                              : `/lobby/${session.code}`
+                          )}
+                          className="font-mono text-xs text-synergy-red hover:text-synergy-crimson transition-colors tracking-widest uppercase border border-synergy-red/30 hover:border-synergy-red/60 px-3 py-2 rounded-sm"
+                        >
+                          {session.status === 'active' ? 'Ver juego' : 'Entrar'}
+                        </button>
+                      )}
 
-                      {/* Eliminar — ghost destructivo */}
+                      {/* Editar — solo en espera */}
+                      {session.status === 'waiting' && (
+                        <button
+                          onClick={() => startEdit(session)}
+                          className="p-2 rounded-sm border border-synergy-border text-synergy-muted hover:border-synergy-border hover:text-synergy-nav-active transition-all duration-200"
+                          title="Editar configuracion"
+                        >
+                          <svg className="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={1.8}>
+                            <path strokeLinecap="round" strokeLinejoin="round" d="M16.862 4.487l1.687-1.688a1.875 1.875 0 112.652 2.652L10.582 16.07a4.5 4.5 0 01-1.897 1.13L6 18l.8-2.685a4.5 4.5 0 011.13-1.897l8.932-8.931zm0 0L19.5 7.125M18 14v4.75A2.25 2.25 0 0115.75 21H5.25A2.25 2.25 0 013 18.75V8.25A2.25 2.25 0 015.25 6H10" />
+                          </svg>
+                        </button>
+                      )}
+
+                      {/* Eliminar — en cualquier estado */}
                       <button
                         onClick={() => handleDelete(session.code)}
                         disabled={deletingCode === session.code}

@@ -133,20 +133,20 @@ export const updateSession = async (req, res) => {
   }
 }
 
-// Eliminar sesion — solo si esta en espera y pertenece al moderador
+// Eliminar sesion — en cualquier estado, solo el moderador dueno puede hacerlo
 export const deleteSession = async (req, res) => {
   const { code } = req.params
 
   try {
     const result = await pool.query(
       `DELETE FROM game_sessions
-       WHERE code = $1 AND moderator_id = $2 AND status = 'waiting'
+       WHERE code = $1 AND moderator_id = $2
        RETURNING id`,
       [code.toUpperCase(), req.user.id]
     )
 
     if (result.rows.length === 0) {
-      return res.status(404).json({ error: 'Sesion no encontrada, sin permisos, o ya iniciada' })
+      return res.status(404).json({ error: 'Sesion no encontrada o sin permisos' })
     }
 
     res.json({ message: 'Sesion eliminada correctamente' })
