@@ -1,266 +1,240 @@
 /*
  * GameBoard.jsx
- * Tablero circular SVG del juego Perception.
- * 4 anillos concentricos divididos en mitad izquierda (ciclo positivo) y derecha (ciclo negativo).
- * Las fichas de jugadores se posicionan en el anillo exterior segun su posicion en el tablero.
+ * Tablero circular SVG — pista unica de 24 casillas divididas en 4 temporadas.
+ * Posicion 0 = abajo, movimiento en sentido horario.
+ * Cada temporada tiene su propio orden y colores de casillas.
  */
 
-const SIZE   = 550
-const CX     = SIZE / 2
-const CY     = SIZE / 2
+const SIZE         = 580
+const CX           = SIZE / 2
+const CY           = SIZE / 2
+const R_OUT        = 260
+const R_IN         = 162
+const R_PIECE      = (R_OUT + R_IN) / 2  // ~211
+const TOTAL        = 24
+const DEG          = 360 / TOTAL          // 15° por casilla
+const ANGLE_OFFSET = 180                  // posicion 0 en la parte inferior
 
-// Radios de los 4 anillos (exterior → interior)
-const RINGS = [240, 192, 144, 96]
+// Casillas por temporada: nombre y color de relleno
+// T1 = en alza, T2 = alto, T3 = a la baja, T4 = bajo
+const SEASONS = [
+  [
+    { name: 'Salto',     color: '#e5eba3' },
+    { name: 'Mercado 1', color: '#d8dc8f' },
+    { name: 'Mercado 2', color: '#c5cd79' },
+    { name: 'Mercado 1', color: '#a2a966' },
+    { name: 'Recarga',   color: '#d6de8b' },
+    { name: 'Mercado 2', color: '#7c8141' },
+  ],
+  [
+    { name: 'Salto',     color: '#edb08f' },
+    { name: 'Mercado 1', color: '#f8a57b' },
+    { name: 'Mercado 2', color: '#f8a57b' },
+    { name: 'Mercado 1', color: '#f8a57b' },
+    { name: 'Recarga',   color: '#f9a67a' },
+    { name: 'Mercado 2', color: '#e94734' },
+  ],
+  [
+    { name: 'Salto',     color: '#c8c5e2' },
+    { name: 'Mercado 1', color: '#9c98ca' },
+    { name: 'Destino',   color: '#8e89bf' },
+    { name: 'Mercado 2', color: '#7c77af' },
+    { name: 'Recarga',   color: '#9c98ca' },
+    { name: 'Impulsos',  color: '#9c98ca' },
+  ],
+  [
+    { name: 'Salto',     color: '#e6e7e9' },
+    { name: 'Mercado 1', color: '#d2d3d5' },
+    { name: 'Destino',   color: '#bebfc1' },
+    { name: 'Mercado 2', color: '#aaabae' },
+    { name: 'Recarga',   color: '#d2d3d5' },
+    { name: 'Impulsos',  color: '#858688' },
+  ],
+]
 
-// Casillas por anillo (secuencia horaria desde arriba)
-const SQUARES = ['Mercado 1', 'Mercado 2', 'Recarga', 'Salto', 'Impulsos', 'Destino']
+const SEASON_META = [
+  { label: 'T1 · En Alza',   swatch: '#c5cd79' },
+  { label: 'T2 · Alto',      swatch: '#f8a57b' },
+  { label: 'T3 · A la Baja', swatch: '#9c98ca' },
+  { label: 'T4 · Bajo',      swatch: '#d2d3d5' },
+]
 
-// Colores de anillo segun mitad y ciclo
-const RING_COLORS = {
-  left:  ['#c87941', '#b86a30', '#9a8a3a', '#7a7a2a'], // positivo — naranja/oliva
-  right: ['#6b7ab5', '#8888cc', '#aaaadd', '#ccccee'], // negativo — azul/purpura
-}
-
-// Colores de ficha por color de jugador
 const PIECE_COLORS = {
-  yellow: '#facc15',
-  blue:   '#3b82f6',
-  red:    '#ef4444',
-  green:  '#22c55e',
-  purple: '#a855f7',
-  gray:   '#9ca3af',
+  yellow: '#FACC15', blue: '#3B82F6', red: '#EF4444',
+  green: '#22C55E', purple: '#A855F7', gray: '#9CA3AF',
 }
 
-// Calcula un punto en el circulo dado radio y angulo (en grados, 0 = arriba)
 function polarToXY(r, angleDeg) {
   const rad = ((angleDeg - 90) * Math.PI) / 180
-  return {
-    x: CX + r * Math.cos(rad),
-    y: CY + r * Math.sin(rad),
-  }
+  return { x: CX + r * Math.cos(rad), y: CY + r * Math.sin(rad) }
 }
 
-// Genera el path SVG de un sector anular (donut slice)
-function annularSector(rOuter, rInner, startDeg, endDeg) {
-  const s1 = polarToXY(rOuter, startDeg)
-  const e1 = polarToXY(rOuter, endDeg)
-  const s2 = polarToXY(rInner, endDeg)
-  const e2 = polarToXY(rInner, startDeg)
-  const largeArc = endDeg - startDeg > 180 ? 1 : 0
+function arcPath(rO, rI, a0, a1) {
+  const p1 = polarToXY(rO, a0), p2 = polarToXY(rO, a1)
+  const p3 = polarToXY(rI, a1), p4 = polarToXY(rI, a0)
+  const lg = (a1 - a0) > 180 ? 1 : 0
   return [
-    `M ${s1.x} ${s1.y}`,
-    `A ${rOuter} ${rOuter} 0 ${largeArc} 1 ${e1.x} ${e1.y}`,
-    `L ${s2.x} ${s2.y}`,
-    `A ${rInner} ${rInner} 0 ${largeArc} 0 ${e2.x} ${e2.y}`,
+    `M ${p1.x} ${p1.y}`,
+    `A ${rO} ${rO} 0 ${lg} 1 ${p2.x} ${p2.y}`,
+    `L ${p3.x} ${p3.y}`,
+    `A ${rI} ${rI} 0 ${lg} 0 ${p4.x} ${p4.y}`,
     'Z',
   ].join(' ')
 }
 
-// Posicion de ficha en el anillo exterior segun posicion (0-23, 24 casillas totales)
-function piecePosition(position, totalSquares = 24) {
-  const angle = (position / totalSquares) * 360
-  return polarToXY(RINGS[0] + 20, angle)
-}
+function Track({ activePosition }) {
+  return Array.from({ length: TOTAL }, (_, i) => {
+    const { name, color } = SEASONS[Math.floor(i / 6)][i % 6]
+    const a0       = i * DEG + ANGLE_OFFSET
+    const a1       = (i + 1) * DEG + ANGLE_OFFSET
+    const midAngle = a0 + DEG / 2
+    const isHL     = i === activePosition
+    const lPos     = polarToXY(R_IN + (R_OUT - R_IN) * 0.5, midAngle)
+    const isMercado = name === 'Mercado 1' || name === 'Mercado 2'
 
-function RingSegments({ ringIndex }) {
-  const rOuter = RINGS[ringIndex]
-  const rInner = ringIndex < RINGS.length - 1 ? RINGS[ringIndex + 1] : 48
-  const segmentCount = SQUARES.length * 2 // 6 casillas por mitad = 12 segmentos totales
-  const segmentAngle = 360 / segmentCount
-
-  return SQUARES.flatMap((label, i) => [
-    // Mitad izquierda (positivo)
-    <g key={`left-${ringIndex}-${i}`}>
-      <path
-        d={annularSector(rOuter, rInner, i * segmentAngle, (i + 1) * segmentAngle)}
-        fill={RING_COLORS.left[ringIndex]}
-        fillOpacity={0.85}
-        stroke="#1a262b"
-        strokeWidth={1}
-      />
-    </g>,
-    // Mitad derecha (negativo)
-    <g key={`right-${ringIndex}-${i}`}>
-      <path
-        d={annularSector(
-          rOuter, rInner,
-          180 + i * segmentAngle,
-          180 + (i + 1) * segmentAngle
+    return (
+      <g key={i}>
+        <path
+          d={arcPath(R_OUT - 1, R_IN + 1, a0 + 0.3, a1 - 0.3)}
+          fill={color}
+          fillOpacity={isHL ? 0.45 : 0.94}
+          stroke={isHL ? '#fff' : '#1a262b'}
+          strokeWidth={isHL ? 2.5 : 0.5}
+        />
+        {isMercado ? (
+          <text textAnchor="middle" fill="#505050" fontFamily="'JetBrains Mono', monospace">
+            <tspan x={lPos.x} y={lPos.y - 3.5} fontSize={12} fontWeight="600">Mercado</tspan>
+            <tspan x={lPos.x} y={lPos.y + 4.5} fontSize={10} fontWeight="700">{name.slice(-1)}</tspan>
+          </text>
+        ) : (
+          <text
+            x={lPos.x} y={lPos.y}
+            textAnchor="middle"
+            dominantBaseline="middle"
+            fontSize={11}
+            fontFamily="'JetBrains Mono', monospace"
+            fontWeight="600"
+            fill="#505050"
+          >
+            {name}
+          </text>
         )}
-        fill={RING_COLORS.right[ringIndex]}
-        fillOpacity={0.85}
-        stroke="#1a262b"
-        strokeWidth={1}
-      />
-    </g>,
-  ])
-}
-
-function SquareLabels() {
-  const totalSquares = SQUARES.length * 2
-  const segAngle = 360 / totalSquares
-  const labelR = RINGS[0] + 4
-
-  return SQUARES.flatMap((label, i) => {
-    const leftAngle  = (i + 0.5) * segAngle
-    const rightAngle = 180 + (i + 0.5) * segAngle
-    const posL = polarToXY(labelR - 28, leftAngle)
-    const posR = polarToXY(labelR - 28, rightAngle)
-    const rotL = leftAngle  > 90 && leftAngle  < 270 ? leftAngle  + 180 : leftAngle
-    const rotR = rightAngle > 90 && rightAngle < 270 ? rightAngle + 180 : rightAngle
-
-    return [
-      <text
-        key={`lbl-left-${i}`}
-        x={posL.x} y={posL.y}
-        textAnchor="middle"
-        dominantBaseline="middle"
-        transform={`rotate(${rotL}, ${posL.x}, ${posL.y})`}
-        fontSize={8}
-        fontFamily="'JetBrains Mono', monospace"
-        fontWeight="600"
-        fill="#fff"
-        fillOpacity={0.9}
-      >
-        {label}
-      </text>,
-      <text
-        key={`lbl-right-${i}`}
-        x={posR.x} y={posR.y}
-        textAnchor="middle"
-        dominantBaseline="middle"
-        transform={`rotate(${rotR}, ${posR.x}, ${posR.y})`}
-        fontSize={8}
-        fontFamily="'JetBrains Mono', monospace"
-        fontWeight="600"
-        fill="#fff"
-        fillOpacity={0.9}
-      >
-        {label}
-      </text>,
-    ]
+      </g>
+    )
   })
 }
 
-function PlayerPieces({ players }) {
-  // Agrupar por posicion para desplazar fichas que comparten casilla
-  const byPosition = {}
+function SeasonDividers() {
+  return [0, 1, 2, 3].map(s => {
+    const angle = s * 90 + ANGLE_OFFSET
+    const p1 = polarToXY(R_IN, angle)
+    const p2 = polarToXY(R_OUT, angle)
+    return (
+      <line
+        key={s}
+        x1={p1.x} y1={p1.y} x2={p2.x} y2={p2.y}
+        stroke="#1a262b" strokeWidth={2.5}
+      />
+    )
+  })
+}
+
+function PlayerPieces({ players, activeTurnColor }) {
+  const byPos = {}
   players.forEach(p => {
     const pos = p.position ?? 0
-    if (!byPosition[pos]) byPosition[pos] = []
-    byPosition[pos].push(p)
+    ;(byPos[pos] || (byPos[pos] = [])).push(p)
   })
 
-  return Object.entries(byPosition).flatMap(([pos, group]) =>
-    group.map((player, idx) => {
-      const base = piecePosition(Number(pos))
-      // Desplazar fichas que comparten casilla en un pequeño offset
-      const offset = idx * 10 - ((group.length - 1) * 5)
+  return Object.entries(byPos).flatMap(([posStr, group]) => {
+    const pos   = Number(posStr)
+    const angle = (pos + 0.5) * DEG + ANGLE_OFFSET
+    const base  = polarToXY(R_PIECE, angle)
+    const tx    = Math.cos(angle * Math.PI / 180)
+    const ty    = Math.sin(angle * Math.PI / 180)
+    const sp    = 9
+
+    return group.map((player, idx) => {
+      const off = idx * sp - (group.length - 1) * sp / 2
+      const cx  = base.x + off * tx
+      const cy  = base.y + off * ty
+      const isActiveTurn = player.color === activeTurnColor
+
       return (
-        <circle
-          key={player.id}
-          cx={base.x + offset}
-          cy={base.y}
-          r={9}
-          fill={PIECE_COLORS[player.color] || '#9ca3af'}
-          stroke="#1a262b"
-          strokeWidth={2}
-        />
+        <g key={player.id}>
+          {isActiveTurn && (
+            <circle cx={cx} cy={cy} r={14}
+              fill="none" stroke="#fff" strokeWidth={1.5}
+              strokeOpacity={0.75} strokeDasharray="4 3"
+            />
+          )}
+          <circle cx={cx} cy={cy} r={8}
+            fill={PIECE_COLORS[player.color] || '#9CA3AF'}
+            stroke="#1a262b" strokeWidth={2}
+          />
+        </g>
       )
     })
-  )
+  })
 }
 
-export default function GameBoard({ session, players, myPlayer, isModerator }) {
-  const cycle = session?.economic_cycle || 'positive'
-
+export default function GameBoard({ session, players, myPlayer, isModerator, activeTurnColor }) {
   return (
-    <div className="flex flex-col items-center gap-4 w-full h-full">
+    <div className="flex flex-col items-center gap-3 w-full h-full">
 
-      {/* Etiqueta de ciclo */}
-      <div className="flex items-center gap-6 flex-shrink-0">
-        <div className="flex items-center gap-2">
-          <div className="w-3 h-3 rounded-full bg-orange-400" />
-          <span className="font-mono text-xs text-synergy-muted tracking-widest uppercase">Positivo</span>
-        </div>
-        <div className="flex items-center gap-2">
-          <div className="w-3 h-3 rounded-full bg-blue-400" />
-          <span className="font-mono text-xs text-synergy-muted tracking-widest uppercase">Negativo</span>
-        </div>
+      {/* Leyenda de temporadas */}
+      <div className="flex-shrink-0 flex flex-wrap gap-x-4 gap-y-1 justify-center">
+        {SEASON_META.map(({ label, swatch }) => (
+          <div key={label} className="flex items-center gap-1.5">
+            <div className="w-2.5 h-2.5 rounded-sm" style={{ background: swatch }} />
+            <span className="font-mono text-xs text-synergy-muted">{label}</span>
+          </div>
+        ))}
       </div>
 
       {/* Tablero SVG */}
       <div className="relative flex-1 flex items-center justify-center w-full">
         <svg
           viewBox={`0 0 ${SIZE} ${SIZE}`}
-          className="w-full h-full max-w-[700px] max-h-[700px]"
-          style={{ filter: 'drop-shadow(0 0 24px rgba(196,18,48,0.15))' }}
+          className="w-full h-full max-w-[640px] max-h-[640px]"
+          style={{ filter: 'drop-shadow(0 0 20px rgba(196,18,48,0.12))' }}
         >
           {/* Fondo circular */}
-          <circle cx={CX} cy={CY} r={RINGS[0] + 24} fill="#152028" />
+          <circle cx={CX} cy={CY} r={R_OUT + 20} fill="#152028" />
 
-          {/* Anillo exterior decorativo */}
-          <circle cx={CX} cy={CY} r={RINGS[0] + 24} fill="none" stroke="#C41230" strokeWidth={6} />
+          {/* Pista de 24 casillas */}
+          <Track activePosition={null} />
 
-          {/* Segmentos de los 4 anillos */}
-          {[0, 1, 2, 3].map(i => <RingSegments key={i} ringIndex={i} />)}
+          {/* Divisores de temporada */}
+          <SeasonDividers />
 
-          {/* Divisor vertical izquierda/derecha */}
-          <line
-            x1={CX} y1={CY - RINGS[0]}
-            x2={CX} y2={CY + RINGS[0]}
-            stroke="#1a262b" strokeWidth={2} strokeDasharray="4 3"
-          />
+          {/* Borde exterior */}
+          <circle cx={CX} cy={CY} r={R_OUT + 2} fill="none" stroke="#C41230" strokeWidth={4} />
 
-          {/* Centro — logo */}
-          <circle cx={CX} cy={CY} r={44} fill="#1f2f36" stroke="#2d4048" strokeWidth={1.5} />
-          <text
-            x={CX} y={CY - 6}
-            textAnchor="middle"
-            fontSize={11}
-            fontFamily="'Playfair Display', serif"
-            fontWeight="900"
-            fill="#C41230"
-            letterSpacing="2"
-          >
-            PERCEPTION
-          </text>
-          <text
-            x={CX} y={CY + 10}
-            textAnchor="middle"
-            fontSize={7}
+          {/* Centro */}
+          <circle cx={CX} cy={CY} r={54} fill="#1F2F36" stroke="#2D4048" strokeWidth={1.5} />
+          <text x={CX} y={CY - 8} textAnchor="middle" fontSize={10}
+            fontFamily="'Playfair Display', serif" fontWeight="900"
+            fill="#C41230" letterSpacing="2">PERCEPTION</text>
+          <text x={CX} y={CY + 8} textAnchor="middle" fontSize={7}
             fontFamily="'JetBrains Mono', monospace"
-            fill="#a4a7a8"
-            letterSpacing="1"
-          >
-            ONLY SYNERGY
-          </text>
-
-          {/* Etiquetas de casillas */}
-          <SquareLabels />
+            fill="#a4a7a8" letterSpacing="1">ONLY SYNERGY</text>
 
           {/* Fichas de jugadores */}
-          <PlayerPieces players={players} />
+          <PlayerPieces players={players} activeTurnColor={activeTurnColor} />
 
-          {/* Indicador de mitad activa segun ciclo */}
-          {cycle === 'positive' && (
-            <path
-              d={`M ${CX} ${CY - RINGS[0] - 16} A ${RINGS[0] + 16} ${RINGS[0] + 16} 0 0 0 ${CX} ${CY + RINGS[0] + 16}`}
-              fill="none"
-              stroke="#22c55e"
-              strokeWidth={3}
-              strokeOpacity={0.6}
-            />
-          )}
-          {cycle === 'negative' && (
-            <path
-              d={`M ${CX} ${CY - RINGS[0] - 16} A ${RINGS[0] + 16} ${RINGS[0] + 16} 0 0 1 ${CX} ${CY + RINGS[0] + 16}`}
-              fill="none"
-              stroke="#ef4444"
-              strokeWidth={3}
-              strokeOpacity={0.6}
-            />
-          )}
+          {/* Marcador START (posicion 0 = abajo) */}
+          {(() => {
+            const pos = polarToXY(R_OUT + 14, ANGLE_OFFSET + DEG / 2)
+            return (
+              <text x={pos.x} y={pos.y} textAnchor="middle" dominantBaseline="middle"
+                transform={`rotate(${ANGLE_OFFSET + DEG / 2}, ${pos.x}, ${pos.y})`}
+                fontSize={7} fontFamily="'JetBrains Mono', monospace"
+                fontWeight="700" fill="#C41230" fillOpacity={0.8}>
+                START
+              </text>
+            )
+          })()}
         </svg>
       </div>
 
@@ -269,10 +243,8 @@ export default function GameBoard({ session, players, myPlayer, isModerator }) {
         <div className="flex-shrink-0 flex flex-wrap gap-3 justify-center pb-2">
           {players.map(p => (
             <div key={p.id} className="flex items-center gap-1.5">
-              <div
-                className="w-3 h-3 rounded-full border border-white/20"
-                style={{ background: PIECE_COLORS[p.color] || '#9ca3af' }}
-              />
+              <div className="w-3 h-3 rounded-full border border-white/20"
+                style={{ background: PIECE_COLORS[p.color] || '#9ca3af' }} />
               <span className={`font-mono text-xs ${myPlayer?.id === p.id ? 'text-white font-bold' : 'text-synergy-muted'}`}>
                 {p.name}
               </span>

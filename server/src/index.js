@@ -15,6 +15,7 @@ import authRoutes from './routes/authRoutes.js'
 import sessionRoutes from './routes/sessionRoutes.js'
 import playerRoutes from './routes/playerRoutes.js'
 import { registerSessionSocket } from './socket/sessionSocket.js'
+import { registerGameSocket } from './socket/gameSocket.js'
 
 dotenv.config()
 
@@ -48,6 +49,7 @@ const io = new Server(httpServer, {
 })
 
 registerSessionSocket(io)
+registerGameSocket(io)
 
 // Rutas
 app.use('/api/auth', authRoutes)

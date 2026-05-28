@@ -24,6 +24,13 @@ export default function Game() {
   const [myPlayer, setMyPlayer] = useState(null)
   const [error, setError]       = useState('')
 
+  // Estado del juego
+  const [currentTurnColor, setCurrentTurnColor] = useState(null)
+  const [deadline, setDeadline]                 = useState(null)
+  const [gamePaused, setGamePaused]             = useState(false)
+  const [lastRoll, setLastRoll]                 = useState(null)
+  const [log, setLog]                           = useState([])
+
   useEffect(() => {
     if (!user || !token) navigate('/login')
   }, [user, token, navigate])
@@ -36,7 +43,6 @@ export default function Game() {
     socket.on('lobby:state', ({ session: s, players: p }) => {
       setSession(s)
       setPlayers(p)
-      // Buscar al jugador por session_players.id (no players.id)
       if (user.role === 'player') {
         setMyPlayer(p.find(pl => pl.id === user.sessionPlayerId) || null)
       }
@@ -50,19 +56,66 @@ export default function Game() {
       setPlayers(prev => prev.filter(p => p.id !== id))
     })
 
+    // Inicio o cambio de turno
+    socket.on('game:turn:start', ({ color, deadline: dl, paused }) => {
+      setCurrentTurnColor(color)
+      setDeadline(dl)
+      if (paused !== undefined) setGamePaused(paused)
+    })
+
+    // Resultado de dado — actualizar posicion del jugador que tiro
+    socket.on('game:rolled', (data) => {
+      setLastRoll(data)
+      setPlayers(prev => prev.map(p =>
+        p.id === data.sessionPlayerId ? { ...p, position: data.newPosition } : p
+      ))
+      if (user.role === 'player' && user.sessionPlayerId === data.sessionPlayerId) {
+        setMyPlayer(prev => prev ? { ...prev, position: data.newPosition } : prev)
+      }
+      setLog(prev => [{
+        id:     Date.now(),
+        text:   `${data.name} lanzó ${data.diceResult}`,
+        sub:    data.jumped ? `Salto → pos ${data.newPosition}` : `→ ${data.casilla}`,
+        color:  data.color,
+      }, ...prev].slice(0, 8))
+    })
+
+    // Turno pasado por timeout
+    socket.on('game:turn:skipped', ({ color }) => {
+      setLog(prev => [{
+        id:    Date.now(),
+        text:  `Turno de ${color} pasado`,
+        color,
+      }, ...prev].slice(0, 8))
+    })
+
+    // Pausa / reanudacion
+    socket.on('game:paused', ({ paused }) => {
+      setGamePaused(paused)
+    })
+
+    socket.on('game:error', ({ message }) => setError(message))
     socket.on('session:error', ({ message }) => setError(message))
 
-    // Re-unirse a la room al reconectar para restaurar el estado
+    // Re-unirse a la room al reconectar
     socket.on('connect', () => socket.emit('lobby:join', { code }))
 
     return () => {
       socket.off('lobby:state')
       socket.off('player:joined')
       socket.off('player:left')
+      socket.off('game:turn:start')
+      socket.off('game:rolled')
+      socket.off('game:turn:skipped')
+      socket.off('game:paused')
+      socket.off('game:error')
       socket.off('session:error')
       socket.off('connect')
     }
   }, [socket, code, user])
+
+  const handleRoll  = () => socket?.emit('game:roll')
+  const handlePause = () => socket?.emit('game:pause')
 
   if (error) {
     return (
@@ -86,20 +139,17 @@ export default function Game() {
       {/* Barra superior */}
       <header className="flex-shrink-0 h-12 bg-synergy-card border-b border-synergy-border flex items-center justify-between px-6">
         <div className="flex items-center gap-4">
-          <span className="font-mono text-xs text-synergy-muted tracking-widest uppercase">
-            Perception
-          </span>
-          <span className="font-mono text-sm font-bold text-white tracking-[0.2em]">
-            {code}
-          </span>
+          <span className="font-mono text-xs text-synergy-muted tracking-widest uppercase">Perception</span>
+          <span className="font-mono text-sm font-bold text-white tracking-[0.2em]">{code}</span>
           <span className={`w-2 h-2 rounded-full ${connected ? 'bg-green-400' : 'bg-red-500'}`} />
+          {gamePaused && (
+            <span className="font-mono text-xs text-yellow-400 tracking-widest uppercase">Pausado</span>
+          )}
         </div>
 
         {session && (
           <div className="flex items-center gap-2">
-            <span className="font-mono text-xs text-synergy-muted tracking-widest uppercase">
-              Ciclo:
-            </span>
+            <span className="font-mono text-xs text-synergy-muted tracking-widest uppercase">Ciclo:</span>
             <span className={`font-mono text-xs font-bold tracking-widest uppercase ${
               session.economic_cycle === 'positive' ? 'text-green-400' : 'text-red-400'
             }`}>
@@ -121,7 +171,6 @@ export default function Game() {
           <button
             onClick={() => navigate(user?.role === 'moderator' ? '/moderator' : '/player')}
             className="flex items-center gap-1.5 px-3 py-1.5 rounded-sm border border-synergy-border text-synergy-muted hover:border-synergy-red/40 hover:text-synergy-nav-active transition-all duration-200 group"
-            title="Salir del tablero"
           >
             <svg className="w-3.5 h-3.5 transition-transform group-hover:-translate-x-0.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
               <path strokeLinecap="round" strokeLinejoin="round" d="M10.5 19.5L3 12m0 0l7.5-7.5M3 12h18" />
@@ -131,12 +180,16 @@ export default function Game() {
         </div>
       </header>
 
-      {/* Contenido principal — tres columnas */}
+      {/* Contenido — tres columnas */}
       <div className="flex-1 flex overflow-hidden">
 
         {/* Panel izquierdo — estado financiero */}
         <aside className="w-72 flex-shrink-0 border-r border-synergy-border bg-synergy-card overflow-y-auto">
-          <FinancialPanel player={myPlayer} isModerator={user?.role === 'moderator'} players={players} />
+          <FinancialPanel
+            player={myPlayer}
+            isModerator={user?.role === 'moderator'}
+            players={players}
+          />
         </aside>
 
         {/* Tablero central */}
@@ -146,17 +199,23 @@ export default function Game() {
             players={players}
             myPlayer={myPlayer}
             isModerator={user?.role === 'moderator'}
+            activeTurnColor={currentTurnColor}
           />
         </main>
 
         {/* Panel derecho — turno y dados */}
         <aside className="w-64 flex-shrink-0 border-l border-synergy-border bg-synergy-card overflow-y-auto">
           <TurnPanel
-            socket={socket}
-            session={session}
             players={players}
             myPlayer={myPlayer}
             isModerator={user?.role === 'moderator'}
+            currentTurnColor={currentTurnColor}
+            deadline={deadline}
+            gamePaused={gamePaused}
+            lastRoll={lastRoll}
+            log={log}
+            onRoll={handleRoll}
+            onPause={handlePause}
           />
         </aside>
       </div>

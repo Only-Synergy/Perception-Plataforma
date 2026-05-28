@@ -5,25 +5,26 @@
  * Cada sesion tiene su propia room identificada por el codigo de sesion.
  *
  * Tracking de conexiones activas: Map { sessionCode -> Map { sessionPlayerId -> socketId } }
- * Garantiza que player:joined/left usen session_players.id (consistente con lobby:state).
  *
- * Eventos entrantes (cliente -> servidor):
- *   lobby:join     — unirse a la room de una sesion especifica
- *   lobby:leave    — salir del lobby voluntariamente
- *   session:start  — el moderador inicia la partida
- *   cycle:set      — el moderador cambia el ciclo economico
+ * Eventos entrantes:
+ *   lobby:join     — unirse a la room (lobby o tablero)
+ *   lobby:leave    — salir voluntariamente
+ *   session:start  — moderador inicia la partida
+ *   cycle:set      — moderador cambia el ciclo (solo en espera)
  *
- * Eventos salientes (servidor -> cliente):
- *   lobby:state    — estado completo al conectarse (lista de jugadores con estado online)
- *   player:joined  — nuevo jugador se unio a la sesion
- *   player:left    — jugador se desconecto o salio
- *   session:started — la partida inicio, redirigir al tablero
- *   cycle:updated  — el moderador cambio el ciclo economico
- *   session:error  — error de sesion
+ * Eventos salientes:
+ *   lobby:state     — estado completo al conectarse
+ *   player:joined   — nuevo jugador
+ *   player:left     — jugador desconectado
+ *   session:started — partida iniciada
+ *   cycle:updated   — ciclo actualizado
+ *   game:turn:start — turno actual al reconectar a una sesion activa
+ *   session:error   — error de sesion
  */
 
 import jwt from 'jsonwebtoken'
 import pool from '../config/db.js'
+import { gameStates, getCurrentColor, startGame } from './gameSocket.js'
 
 // sessionCode -> Map<sessionPlayerId, socketId>
 const activePlayers = new Map()
@@ -40,6 +41,37 @@ function removeActivePlayer(code, sessionPlayerId) {
 function isPlayerOnline(code, sessionPlayerId) {
   return activePlayers.get(code)?.has(sessionPlayerId) ?? false
 }
+
+// Query de jugadores con estado financiero (para sesiones activas)
+const PLAYERS_WITH_FINANCIALS = `
+  SELECT sp.id, sp.name, sp.color, sp.position,
+         COALESCE(fs.savings, 0)              AS savings,
+         COALESCE(fs.real_estate_income, 0)   AS real_estate_income,
+         COALESCE(fs.business_income, 0)      AS business_income,
+         COALESCE(fs.professional_income, 0)  AS professional_income,
+         COALESCE(fs.dividend_income, 0)      AS dividend_income,
+         COALESCE(fs.salary_tax, 0)           AS salary_tax,
+         COALESCE(fs.rent, 0)                 AS rent,
+         COALESCE(fs.food, 0)                 AS food,
+         COALESCE(fs.transport, 0)            AS transport,
+         COALESCE(fs.clothing, 0)             AS clothing,
+         COALESCE(fs.mortgage, 0)             AS mortgage,
+         COALESCE(fs.credit_cards, 0)         AS credit_cards,
+         COALESCE(fs.car_payment, 0)          AS car_payment,
+         COALESCE(fs.personal_loan, 0)        AS personal_loan,
+         (COALESCE(fs.real_estate_income, 0) + COALESCE(fs.business_income, 0) +
+          COALESCE(fs.professional_income, 0) + COALESCE(fs.dividend_income, 0))
+                                              AS total_rent_income,
+         (COALESCE(fs.salary_tax, 0) + COALESCE(fs.rent, 0) +
+          COALESCE(fs.food, 0) + COALESCE(fs.transport, 0) +
+          COALESCE(fs.clothing, 0) + COALESCE(fs.mortgage, 0) +
+          COALESCE(fs.credit_cards, 0) + COALESCE(fs.car_payment, 0) +
+          COALESCE(fs.personal_loan, 0))      AS total_expenses
+  FROM session_players sp
+  LEFT JOIN financial_statements fs ON fs.session_player_id = sp.id
+  WHERE sp.session_id = $1
+  ORDER BY sp.joined_at ASC
+`
 
 export const registerSessionSocket = (io) => {
   io.use((socket, next) => {
@@ -77,7 +109,7 @@ export const registerSessionSocket = (io) => {
 
         const { user } = socket.data
 
-        // Para jugadores: buscar su session_player y registrar conexion activa
+        // Para jugadores: registrar conexion activa
         if (user.role === 'player') {
           const spResult = await pool.query(
             `SELECT id, name, color FROM session_players
@@ -94,7 +126,6 @@ export const registerSessionSocket = (io) => {
             const wasOnline = isPlayerOnline(upperCode, sp.id)
             addActivePlayer(upperCode, sp.id, socket.id)
 
-            // Notificar solo si es una reconexion real (no ya estaba conectado)
             if (!wasOnline) {
               socket.to(upperCode).emit('player:joined', {
                 id:     sp.id,
@@ -106,10 +137,12 @@ export const registerSessionSocket = (io) => {
           }
         }
 
-        // Obtener lista de jugadores con estado online
+        // Lista de jugadores — incluye financials si la sesion esta activa
         const playersResult = await pool.query(
-          `SELECT id, name, color FROM session_players
-           WHERE session_id = $1 ORDER BY joined_at ASC`,
+          session.status === 'active'
+            ? PLAYERS_WITH_FINANCIALS
+            : `SELECT id, name, color, position FROM session_players
+               WHERE session_id = $1 ORDER BY joined_at ASC`,
           [session.id]
         )
 
@@ -128,6 +161,16 @@ export const registerSessionSocket = (io) => {
           },
           players,
         })
+
+        // Si la sesion esta activa, enviar estado del turno actual para reconexion
+        const gameState = gameStates.get(upperCode)
+        if (gameState && session.status === 'active') {
+          socket.emit('game:turn:start', {
+            color:    getCurrentColor(gameState),
+            deadline: gameState.status === 'active' ? gameState.deadline : null,
+            paused:   gameState.status === 'paused',
+          })
+        }
 
       } catch (err) {
         console.error('Error en lobby:join:', err)
@@ -158,6 +201,14 @@ export const registerSessionSocket = (io) => {
           socket.emit('session:error', { message: 'La sesion no existe o ya fue iniciada' })
           return
         }
+
+        // Inicializar estado del juego con los colores presentes
+        const colorsResult = await pool.query(
+          `SELECT DISTINCT color FROM session_players WHERE session_id = $1`,
+          [result.rows[0].id]
+        )
+        const colors = colorsResult.rows.map(r => r.color)
+        startGame(io, code, colors)
 
         io.to(code).emit('session:started', { code })
       } catch (err) {
