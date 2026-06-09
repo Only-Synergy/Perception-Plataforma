@@ -1,7 +1,7 @@
 /*
  * Game.jsx
  * Tablero de juego en tiempo real.
- * Layout: panel financiero (izq) | tablero SVG circular (centro) | panel de turno (der)
+ * Layout: FinancialPanel (izq) | tablero SVG (centro) | TurnPanel (der)
  * Solo accesible cuando la sesion esta activa.
  */
 
@@ -24,12 +24,12 @@ export default function Game() {
   const [myPlayer, setMyPlayer] = useState(null)
   const [error, setError]       = useState('')
 
-  // Estado del juego
   const [currentTurnColor, setCurrentTurnColor] = useState(null)
   const [deadline, setDeadline]                 = useState(null)
   const [gamePaused, setGamePaused]             = useState(false)
   const [lastRoll, setLastRoll]                 = useState(null)
   const [log, setLog]                           = useState([])
+  const [perceptionLevel, setPerceptionLevel]   = useState(1)
 
   useEffect(() => {
     if (!user || !token) navigate('/login')
@@ -56,14 +56,12 @@ export default function Game() {
       setPlayers(prev => prev.filter(p => p.id !== id))
     })
 
-    // Inicio o cambio de turno
     socket.on('game:turn:start', ({ color, deadline: dl, paused }) => {
       setCurrentTurnColor(color)
       setDeadline(dl)
       if (paused !== undefined) setGamePaused(paused)
     })
 
-    // Resultado de dado — actualizar posicion del jugador que tiro
     socket.on('game:rolled', (data) => {
       setLastRoll(data)
       setPlayers(prev => prev.map(p =>
@@ -73,14 +71,13 @@ export default function Game() {
         setMyPlayer(prev => prev ? { ...prev, position: data.newPosition } : prev)
       }
       setLog(prev => [{
-        id:     Date.now(),
-        text:   `${data.name} lanzó ${data.diceResult}`,
-        sub:    data.jumped ? `Salto → pos ${data.newPosition}` : `→ ${data.casilla}`,
-        color:  data.color,
+        id:    Date.now(),
+        text:  `${data.name} lanzó ${data.diceResult}`,
+        sub:   data.jumped ? `Salto → pos ${data.newPosition}` : `→ ${data.casilla}`,
+        color: data.color,
       }, ...prev].slice(0, 8))
     })
 
-    // Turno pasado por timeout
     socket.on('game:turn:skipped', ({ color }) => {
       setLog(prev => [{
         id:    Date.now(),
@@ -89,16 +86,20 @@ export default function Game() {
       }, ...prev].slice(0, 8))
     })
 
-    // Pausa / reanudacion
-    socket.on('game:paused', ({ paused }) => {
-      setGamePaused(paused)
-    })
-
-    socket.on('game:error', ({ message }) => setError(message))
+    socket.on('game:paused',   ({ paused })  => setGamePaused(paused))
+    socket.on('game:error',    ({ message }) => setError(message))
     socket.on('session:error', ({ message }) => setError(message))
-
-    // Re-unirse a la room al reconectar
     socket.on('connect', () => socket.emit('lobby:join', { code }))
+
+    socket.on('game:perception:updated', ({ sessionPlayerId, level }) => {
+      setPlayers(prev => prev.map(p =>
+        p.id === sessionPlayerId ? { ...p, perceptionLevel: level } : p
+      ))
+      if (user.role === 'player' && user.sessionPlayerId === sessionPlayerId) {
+        setMyPlayer(prev => prev ? { ...prev, perceptionLevel: level } : prev)
+        setPerceptionLevel(level)
+      }
+    })
 
     return () => {
       socket.off('lobby:state')
@@ -111,11 +112,17 @@ export default function Game() {
       socket.off('game:error')
       socket.off('session:error')
       socket.off('connect')
+      socket.off('game:perception:updated')
     }
   }, [socket, code, user])
 
   const handleRoll  = () => socket?.emit('game:roll')
   const handlePause = () => socket?.emit('game:pause')
+
+  const handlePerceptionChange = (level) => {
+    setPerceptionLevel(level)
+    socket?.emit('game:perception:set', { level })
+  }
 
   if (error) {
     return (
@@ -183,12 +190,15 @@ export default function Game() {
       {/* Contenido — tres columnas */}
       <div className="flex-1 flex overflow-hidden">
 
-        {/* Panel izquierdo — estado financiero */}
-        <aside className="w-72 flex-shrink-0 border-r border-synergy-border bg-synergy-card overflow-y-auto">
+        {/* Panel izquierdo */}
+        <aside className="w-64 flex-shrink-0 border-r border-synergy-border bg-synergy-card overflow-hidden">
           <FinancialPanel
-            player={myPlayer}
             isModerator={user?.role === 'moderator'}
             players={players}
+            perceptionLevel={perceptionLevel}
+            onPerceptionChange={handlePerceptionChange}
+            sessionPlayerId={user?.sessionPlayerId}
+            token={token}
           />
         </aside>
 

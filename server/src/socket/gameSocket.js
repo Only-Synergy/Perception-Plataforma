@@ -179,6 +179,17 @@ export const registerGameSocket = (io) => {
       }
     })
 
+    // Jugador cambia su nivel de percepcion
+    socket.on('game:perception:set', ({ level }) => {
+      const { user, code } = socket.data
+      if (!user || user.role !== 'player' || !code) return
+      if (![1, 2, 3].includes(level)) return
+      io.to(code).emit('game:perception:updated', {
+        sessionPlayerId: user.sessionPlayerId,
+        level,
+      })
+    })
+
     // Moderador pausa o reanuda la partida
     socket.on('game:pause', () => {
       const { user, code } = socket.data

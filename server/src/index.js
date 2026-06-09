@@ -14,6 +14,7 @@ import dotenv from 'dotenv'
 import authRoutes from './routes/authRoutes.js'
 import sessionRoutes from './routes/sessionRoutes.js'
 import playerRoutes from './routes/playerRoutes.js'
+import financialRoutes from './routes/financialRoutes.js'
 import { registerSessionSocket } from './socket/sessionSocket.js'
 import { registerGameSocket } from './socket/gameSocket.js'
 
@@ -55,6 +56,7 @@ registerGameSocket(io)
 app.use('/api/auth', authRoutes)
 app.use('/api/sessions', sessionRoutes)
 app.use('/api/players', playerRoutes)
+app.use('/api/financial-statements', financialRoutes)
 
 // Health check
 app.get('/api/health', (req, res) => {

@@ -125,6 +125,8 @@ export const registerSessionSocket = (io) => {
 
             const wasOnline = isPlayerOnline(upperCode, sp.id)
             addActivePlayer(upperCode, sp.id, socket.id)
+            // Room personal para emitir financial:update a este jugador especificamente
+            socket.join(`player:${sp.id}`)
 
             if (!wasOnline) {
               socket.to(upperCode).emit('player:joined', {

@@ -15,6 +15,7 @@ import Player from './pages/Player'
 import PlayerRegister from './pages/PlayerRegister'
 import Lobby from './pages/Lobby'
 import Game from './pages/Game'
+import FinancialStatement from './pages/FinancialStatement'
 
 function App() {
   return (
@@ -28,8 +29,9 @@ function App() {
         <Route path="/moderator"        element={<Moderator />} />
         <Route path="/player"           element={<Player />} />
         <Route path="/player/register"  element={<PlayerRegister />} />
-        <Route path="/lobby/:code"      element={<Lobby />} />
-        <Route path="/game/:code"       element={<Game />} />
+        <Route path="/lobby/:code"          element={<Lobby />} />
+        <Route path="/game/:code"           element={<Game />} />
+        <Route path="/financial-statement"  element={<FinancialStatement />} />
       </Routes>
     </BrowserRouter>
   )
