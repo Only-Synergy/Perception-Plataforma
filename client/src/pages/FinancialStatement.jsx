@@ -11,8 +11,8 @@ import { useState, useEffect, useMemo, useRef } from 'react'
 import { useSearchParams } from 'react-router-dom'
 import { io } from 'socket.io-client'
 
-const API        = import.meta.env.VITE_API_URL
-const SOCKET_URL = import.meta.env.VITE_SOCKET_URL
+const API        = import.meta.env.VITE_API_URL        || 'http://localhost:3001/api'
+const SOCKET_URL = import.meta.env.VITE_SOCKET_URL     || 'http://localhost:3001'
 
 const fmt = (n) => {
   const num = Number(n)
@@ -97,8 +97,12 @@ export default function FinancialStatement() {
     fetch(`${API}/financial-statements/${sessionPlayerId}`, {
       headers: { Authorization: `Bearer ${token}` },
     })
-      .then(r => {
-        if (!r.ok) throw new Error(r.status)
+      .then(async r => {
+        if (!r.ok) {
+          const body = await r.text().catch(() => '')
+          console.error(`[FinancialStatement] HTTP ${r.status}:`, body)
+          throw new Error(`HTTP ${r.status}`)
+        }
         return r.json()
       })
       .then(row => {
@@ -113,7 +117,7 @@ export default function FinancialStatement() {
         })
         setLoading(false)
       })
-      .catch(() => { setError('Error al cargar el estado financiero'); setLoading(false) })
+      .catch(err => { setError(`Error al cargar el estado financiero (${err.message})`); setLoading(false) })
   }, [])
 
   // Socket — actualizaciones externas del servidor

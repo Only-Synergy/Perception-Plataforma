@@ -5,13 +5,14 @@
  * Solo accesible cuando la sesion esta activa.
  */
 
-import { useState, useEffect } from 'react'
+import { useState, useEffect, useRef } from 'react'
 import { useParams, useNavigate } from 'react-router-dom'
 import { useAuth } from '../context/AuthContext'
 import { useSocket } from '../hooks/useSocket'
 import GameBoard from '../components/game/GameBoard'
 import FinancialPanel from '../components/game/FinancialPanel'
 import TurnPanel from '../components/game/TurnPanel'
+import { pickCard, CARD_CASILLAS } from '../data/cards'
 
 export default function Game() {
   const { code } = useParams()
@@ -30,6 +31,17 @@ export default function Game() {
   const [lastRoll, setLastRoll]                 = useState(null)
   const [log, setLog]                           = useState([])
   const [perceptionLevel, setPerceptionLevel]   = useState(1)
+
+  // Carta activa compartida por todo el lobby
+  const [activeCard,  setActiveCard]  = useState(null)
+  const [cardOwner,   setCardOwner]   = useState(null)   // sessionPlayerId que cayo en la casilla
+  const [cardState,   setCardState]   = useState(null)   // 'owned' | 'passed'
+
+  // Ref para acceder a players desde dentro de callbacks de socket sin re-registrar listeners
+  const playersRef = useRef([])
+
+  // Mantener ref sincronizado para acceso estable en callbacks de socket
+  useEffect(() => { playersRef.current = players }, [players])
 
   useEffect(() => {
     if (!user || !token) navigate('/login')
@@ -76,6 +88,20 @@ export default function Game() {
         sub:   data.jumped ? `Salto → pos ${data.newPosition}` : `→ ${data.casilla}`,
         color: data.color,
       }, ...prev].slice(0, 8))
+
+      // Mostrar carta si la casilla lo requiere
+      if (CARD_CASILLAS.has(data.casilla)) {
+        const rollingPlayer = playersRef.current.find(p => p.id === data.sessionPlayerId)
+        const pLevel = rollingPlayer?.perceptionLevel || 1
+        const card = pickCard(data.casilla, pLevel, data.diceResult)
+        setActiveCard(card)
+        setCardOwner(data.sessionPlayerId)
+        setCardState('owned')
+      } else {
+        setActiveCard(null)
+        setCardOwner(null)
+        setCardState(null)
+      }
     })
 
     socket.on('game:turn:skipped', ({ color }) => {
@@ -90,6 +116,17 @@ export default function Game() {
     socket.on('game:error',    ({ message }) => setError(message))
     socket.on('session:error', ({ message }) => setError(message))
     socket.on('connect', () => socket.emit('lobby:join', { code }))
+
+    socket.on('game:card:passed',  ({ sessionPlayerId: sp }) => {
+      setCardOwner(sp)
+      setCardState('passed')
+    })
+    socket.on('game:card:claimed',   () => {
+      setActiveCard(null); setCardOwner(null); setCardState(null)
+    })
+    socket.on('game:card:dismissed', () => {
+      setActiveCard(null); setCardOwner(null); setCardState(null)
+    })
 
     socket.on('game:perception:updated', ({ sessionPlayerId, level }) => {
       setPlayers(prev => prev.map(p =>
@@ -112,6 +149,9 @@ export default function Game() {
       socket.off('game:error')
       socket.off('session:error')
       socket.off('connect')
+      socket.off('game:card:passed')
+      socket.off('game:card:claimed')
+      socket.off('game:card:dismissed')
       socket.off('game:perception:updated')
     }
   }, [socket, code, user])
@@ -123,6 +163,22 @@ export default function Game() {
     setPerceptionLevel(level)
     socket?.emit('game:perception:set', { level })
   }
+
+  // El jugador toma la carta — el servidor aplica los efectos financieros y descarta
+  const handleCardAccept  = () => {
+    if (!activeCard) return
+    socket?.emit('game:card:accept', { card: activeCard })
+    setActiveCard(null); setCardOwner(null); setCardState(null)
+  }
+  // El jugador cede la carta — queda disponible para otros
+  const handleCardPass    = () => socket?.emit('game:card:pass')
+  // Otro jugador reclama la carta cedida — el servidor aplica efectos + cuota
+  const handleCardClaim   = () => {
+    if (!activeCard) return
+    socket?.emit('game:card:claim', { card: activeCard })
+  }
+  // Moderador descarta la carta manualmente (sin efectos)
+  const handleCardDismiss = () => socket?.emit('game:card:dismiss')
 
   if (error) {
     return (
@@ -199,6 +255,13 @@ export default function Game() {
             onPerceptionChange={handlePerceptionChange}
             sessionPlayerId={user?.sessionPlayerId}
             token={token}
+            activeCard={activeCard}
+            cardOwner={cardOwner}
+            cardState={cardState}
+            onCardAccept={handleCardAccept}
+            onCardPass={handleCardPass}
+            onCardClaim={handleCardClaim}
+            onCardDismiss={handleCardDismiss}
           />
         </aside>
 

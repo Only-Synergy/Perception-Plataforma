@@ -50,11 +50,16 @@ export const updateField = async (req, res) => {
 
   try {
     await pool.query(
-      `UPDATE financial_statements SET "${field}" = $1, updated_at = NOW()
+      `UPDATE financial_statements SET "${field}" = $1
        WHERE session_player_id = $2`,
       [value, sessionPlayerId]
     )
     res.json({ ok: true })
+
+    // Notificar a la ventana de estado financiero si está abierta
+    if (req.io) {
+      req.io.to(`player:${sessionPlayerId}`).emit('financial:update', { field, value })
+    }
   } catch (err) {
     if (err.code === '42703') {
       return res.status(422).json({ error: `Columna '${field}' no existe aun en la base de datos` })

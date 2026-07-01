@@ -1,9 +1,16 @@
 /*
  * FinancialPanel.jsx
  * Panel izquierdo del tablero de juego.
- * Jugador: boton estado financiero, nivel de percepcion (lectura), zona de cartas.
- * Moderador: lista de jugadores con flujo, selector de nivel de percepcion, zona de cartas.
+ * Jugador: boton estado financiero, nivel de percepcion (elegible), carta activa.
+ * Moderador: lista de jugadores con nivel y flujo, carta activa (solo visualizacion).
+ *
+ * Estados de carta:
+ *   owned  — la tiene el jugador que cayo en la casilla (puede tomar o ceder)
+ *   passed — fue cedida; otros jugadores pueden reclamarla pagando la cuota
  */
+
+import GameCard from './GameCards'
+import { CLAIM_FEE } from '../../data/cards'
 
 const PIECE_HEX = {
   yellow: '#FACC15', blue: '#3B82F6', red: '#EF4444',
@@ -32,7 +39,7 @@ function ModeratorOverview({ players }) {
                 style={{ background: PIECE_HEX[p.color] || '#9ca3af' }} />
               <span className="font-body text-xs text-white truncate">{p.name}</span>
               <span className="ml-auto font-mono text-xs text-synergy-muted bg-synergy-black border border-synergy-border rounded-sm px-1.5 py-0.5">
-                PERCEPCIÓN {level}
+                N{level}
               </span>
               {isLibre && <span className="font-mono text-xs text-green-400">LF</span>}
             </div>
@@ -74,13 +81,61 @@ function PerceptionLevel({ level, onChange }) {
   )
 }
 
-function CardsZone() {
+// cardState: 'owned' | 'passed' | null
+// isOwner: true si este cliente es quien cayo en la casilla
+function CardsZone({ card, cardState, isOwner, isModerator, onAccept, onPass, onClaim, onDismiss }) {
   return (
     <div>
-      <p className="font-mono text-xs text-synergy-muted tracking-widest uppercase mb-2">Cartas</p>
-      <div className="border border-dashed border-synergy-border/40 rounded-sm p-4 text-center">
-        <p className="font-mono text-xs text-synergy-border">Sin cartas activas</p>
-      </div>
+      <p className="font-mono text-xs text-synergy-muted tracking-widest uppercase mb-2">Carta activa</p>
+
+      {card ? (
+        <div className="space-y-2">
+          <GameCard
+            card={card}
+            onAccept={isOwner && cardState === 'owned' ? onAccept : null}
+            onReject={isOwner && cardState === 'owned' ? onPass   : null}
+          />
+
+          {/* Jugador dueno — carta ya cedida, espera que alguien la tome */}
+          {isOwner && cardState === 'passed' && (
+            <p className="font-mono text-xs text-synergy-muted text-center">
+              Carta cedida — esperando...
+            </p>
+          )}
+
+          {/* Otro jugador — puede reclamar la carta cedida */}
+          {!isOwner && !isModerator && cardState === 'passed' && (
+            <button
+              onClick={onClaim}
+              className="w-full py-1.5 font-mono text-xs font-bold text-white rounded-sm transition-colors"
+              style={{ background: '#1a4a8a' }}
+            >
+              Reclamar — pagar $ {CLAIM_FEE.toLocaleString()}
+            </button>
+          )}
+
+          {/* Otro jugador — carta aun no cedida */}
+          {!isOwner && !isModerator && cardState === 'owned' && (
+            <p className="font-mono text-xs text-synergy-muted text-center">
+              Esperando decision del jugador...
+            </p>
+          )}
+
+          {/* Moderador — puede descartar la carta manualmente */}
+          {isModerator && (
+            <button
+              onClick={onDismiss}
+              className="w-full py-1 font-mono text-xs text-synergy-muted border border-synergy-border rounded-sm hover:border-synergy-red/40 hover:text-red-400 transition-colors"
+            >
+              Descartar carta
+            </button>
+          )}
+        </div>
+      ) : (
+        <div className="border border-dashed border-synergy-border/40 rounded-sm p-4 text-center">
+          <p className="font-mono text-xs text-synergy-border">Sin cartas activas</p>
+        </div>
+      )}
     </div>
   )
 }
@@ -92,11 +147,20 @@ export default function FinancialPanel({
   onPerceptionChange,
   sessionPlayerId,
   token,
+  activeCard,
+  cardOwner,
+  cardState,
+  onCardAccept,
+  onCardPass,
+  onCardClaim,
+  onCardDismiss,
 }) {
   const handleOpenFinancial = () => {
     if (!sessionPlayerId || !token) return
     window.open(`/financial-statement?id=${sessionPlayerId}&token=${token}`, '_blank')
   }
+
+  const isOwner = !!sessionPlayerId && sessionPlayerId === cardOwner
 
   return (
     <div className="flex flex-col h-full">
@@ -121,7 +185,7 @@ export default function FinancialPanel({
         </div>
       )}
 
-      {/* Nivel de percepcion — jugador lo elige, moderador solo lo ve en la lista */}
+      {/* Nivel de percepcion — jugador lo elige */}
       {!isModerator && (
         <div className="flex-shrink-0 p-3 border-b border-synergy-border">
           <PerceptionLevel
@@ -133,7 +197,16 @@ export default function FinancialPanel({
 
       {/* Zona de cartas */}
       <div className="flex-1 overflow-y-auto p-3">
-        <CardsZone />
+        <CardsZone
+          card={activeCard}
+          cardState={cardState}
+          isOwner={isOwner}
+          isModerator={isModerator}
+          onAccept={onCardAccept}
+          onPass={onCardPass}
+          onClaim={onCardClaim}
+          onDismiss={onCardDismiss}
+        />
       </div>
     </div>
   )

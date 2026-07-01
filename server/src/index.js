@@ -52,6 +52,9 @@ const io = new Server(httpServer, {
 registerSessionSocket(io)
 registerGameSocket(io)
 
+// Adjuntar io a cada request para que los controladores puedan emitir eventos
+app.use((req, res, next) => { req.io = io; next() })
+
 // Rutas
 app.use('/api/auth', authRoutes)
 app.use('/api/sessions', sessionRoutes)
