@@ -250,7 +250,7 @@ export default function FinancialStatement() {
       </table>
 
       {/* ── ESTADOS FINANCIEROS (dos columnas) ───────────────────────── */}
-      <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 10, marginTop: 10 }}>
+      <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 40, marginTop: 20}}>
 
         {/* INGRESOS */}
         <table style={S.table}>
@@ -359,7 +359,7 @@ export default function FinancialStatement() {
       </div>
 
       {/* ── ACTIVOS ───────────────────────────────────────────────────── */}
-      <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 10, marginTop: 10 }}>
+      <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 40, marginTop: 25 }}>
         {[
           { title: 'ACTIVOS DE CAPITAL', rows: data.activos_capital || DEFAULT_ACTIVOS_CAPITAL, update: updateActivoCapital },
           { title: 'ACTIVOS DE RENTA',   rows: data.activos_renta   || DEFAULT_ACTIVOS_RENTA,   update: updateActivoRenta   },
@@ -392,7 +392,7 @@ export default function FinancialStatement() {
       </div>
 
       {/* ── PASIVOS ───────────────────────────────────────────────────── */}
-      <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 10, marginTop: 10 }}>
+      <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 40, marginTop: 25 }}>
         <table style={S.table}>
           <thead>
             <tr><td colSpan={2} style={S.th}>PASIVOS — DEUDA BUENA</td></tr>
