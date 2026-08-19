@@ -89,6 +89,14 @@ export const registerSessionSocket = (io) => {
 
   io.on('connection', (socket) => {
 
+    // Room personal para financial:update — independiente de lobby:join,
+    // asi la ventana de estado financiero (que no conoce el codigo de sesion)
+    // tambien recibe sus actualizaciones en tiempo real.
+    const { user } = socket.data
+    if (user?.role === 'player' && user.sessionPlayerId) {
+      socket.join(`player:${user.sessionPlayerId}`)
+    }
+
     socket.on('lobby:join', async ({ code }) => {
       try {
         const upperCode = code.toUpperCase()

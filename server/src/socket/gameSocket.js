@@ -63,9 +63,32 @@ async function patchFS(io, spId, field, value) {
   io.to(`player:${spId}`).emit('financial:update', { field, value })
 }
 
+// Recalcula y emite los totales (ingresos de renta / gastos) al lobby completo,
+// para que el resumen del moderador no quede desactualizado tras una carta.
+async function emitFinancialTotals(io, code, spId) {
+  try {
+    const result = await pool.query(
+      `SELECT
+         (COALESCE(real_estate_income, 0) + COALESCE(business_income, 0) +
+          COALESCE(professional_income, 0) + COALESCE(dividend_income, 0))
+                                              AS total_rent_income,
+         (COALESCE(salary_tax, 0) + COALESCE(rent, 0) +
+          COALESCE(food, 0) + COALESCE(transport, 0) +
+          COALESCE(clothing, 0) + COALESCE(mortgage, 0) +
+          COALESCE(credit_cards, 0) + COALESCE(car_payment, 0) +
+          COALESCE(personal_loan, 0))        AS total_expenses
+       FROM financial_statements WHERE session_player_id = $1`,
+      [spId]
+    )
+    if (result.rows.length === 0) return
+    const { total_rent_income, total_expenses } = result.rows[0]
+    io.to(code).emit('financial:totals', { sessionPlayerId: spId, total_rent_income, total_expenses })
+  } catch (e) { console.warn('emitFinancialTotals:', e.message) }
+}
+
 // Aplica los efectos financieros de una carta sobre el estado del jugador.
 // extraFee > 0 cuando el jugador reclama una carta cedida (debe pagar la cuota primero).
-async function applyCardEffects(io, spId, card, extraFee = 0) {
+async function applyCardEffects(io, code, spId, card, extraFee = 0) {
   let fs
   try {
     const result = await pool.query(
@@ -165,6 +188,8 @@ async function applyCardEffects(io, spId, card, extraFee = 0) {
   }
 
   // Destino: sin efectos automaticos — el moderador gestiona manualmente
+
+  await emitFinancialTotals(io, code, spId)
 }
 
 // ── Turnos ────────────────────────────────────────────────────────────────────
@@ -353,7 +378,7 @@ export const registerGameSocket = (io) => {
       if (!user || user.role !== 'player' || !code || !card) return
 
       try {
-        await applyCardEffects(io, user.sessionPlayerId, card, 0)
+        await applyCardEffects(io, code, user.sessionPlayerId, card, 0)
       } catch (err) {
         console.error('Error en game:card:accept:', err)
       }
@@ -374,7 +399,7 @@ export const registerGameSocket = (io) => {
       if (!user || user.role !== 'player' || !code || !card) return
 
       try {
-        await applyCardEffects(io, user.sessionPlayerId, card, CLAIM_FEE)
+        await applyCardEffects(io, code, user.sessionPlayerId, card, CLAIM_FEE)
       } catch (err) {
         console.error('Error en game:card:claim:', err)
       }

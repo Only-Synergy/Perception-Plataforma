@@ -128,6 +128,12 @@ export default function Game() {
       setActiveCard(null); setCardOwner(null); setCardState(null)
     })
 
+    socket.on('financial:totals', ({ sessionPlayerId, total_rent_income, total_expenses }) => {
+      setPlayers(prev => prev.map(p =>
+        p.id === sessionPlayerId ? { ...p, total_rent_income, total_expenses } : p
+      ))
+    })
+
     socket.on('game:perception:updated', ({ sessionPlayerId, level }) => {
       setPlayers(prev => prev.map(p =>
         p.id === sessionPlayerId ? { ...p, perceptionLevel: level } : p
@@ -152,6 +158,7 @@ export default function Game() {
       socket.off('game:card:passed')
       socket.off('game:card:claimed')
       socket.off('game:card:dismissed')
+      socket.off('financial:totals')
       socket.off('game:perception:updated')
     }
   }, [socket, code, user])

@@ -17,18 +17,24 @@ perception-platform/
 ├── client/          # React + Vite (frontend, puerto 5173)
 │   └── src/
 │       ├── pages/        # Home, Login, ComoFunciona, Percepcion, Contacto,
-│       │                 # Moderator, Player, PlayerRegister, Lobby
+│       │                 # Moderator, Player, PlayerRegister, Lobby, Game,
+│       │                 # FinancialStatement (ventana standalone)
 │       ├── components/   # layout/ y ui/ — Navbar, Hero, secciones
+│       │                 # game/ — GameBoard, FinancialPanel, TurnPanel, GameCards
+│       ├── assets/        # board.png — imagen oficial del tablero (overlay sobre GameBoard.jsx)
 │       ├── context/      # AuthContext.jsx — estado global de autenticación
 │       ├── hooks/        # useSocket.js — conexión Socket.io con JWT en handshake
 │       └── services/     # api.js — capa centralizada de llamadas al backend
 └── server/          # Node.js + Express + Socket.io (backend, puerto 3001)
     └── src/
         ├── config/       # db.js — pool de conexión a PostgreSQL
-        ├── controllers/  # authController.js, sessionController.js, playerController.js
+        ├── controllers/  # authController.js, sessionController.js, playerController.js,
+        │                 # financialController.js
         ├── middleware/   # auth.js — verifyToken y verifyModerator
         ├── routes/       # authRoutes.js, sessionRoutes.js, playerRoutes.js
-        └── socket/       # sessionSocket.js — lógica de rooms en tiempo real
+        └── socket/       # sessionSocket.js — rooms de lobby/sesión + room personal
+                          # player:<sessionPlayerId> (para financial:update)
+                          # gameSocket.js — turnos, dado, cartas y efectos financieros
 
 ## Base de datos — PostgreSQL en Supabase
 Tablas implementadas:
@@ -74,6 +80,18 @@ Servidor → Cliente:
   session:started { code }               — partida iniciada, redirigir a /game/:code
   cycle:updated   { cycle }              — ciclo económico actualizado
   session:error   { message }            — error de sesión
+
+Todo socket de rol `player` se une automáticamente (al conectar, sin esperar
+`lobby:join`) a su room personal `player:<sessionPlayerId>` — necesaria porque
+la ventana de estado financiero (`/financial-statement`) abre su propio socket
+independiente y solo conoce el JWT, no el código de sesión.
+
+Eventos de tablero (gameSocket.js) — no repetidos aquí en detalle, ver
+docstring del archivo: game:roll, game:card:accept/pass/claim/dismiss,
+game:perception:set → game:turn:start, game:rolled, game:card:*,
+financial:update (a `player:<id>`, por cambios individuales), financial:totals
+(a toda la sesión, ingresos/gastos recalculados tras una carta — alimenta el
+resumen del moderador en FinancialPanel).
 
 ## Flujos de usuario implementados
 
@@ -138,14 +156,28 @@ Actividades completadas (1-8):
 - Integración frontend-backend con capa de servicios y AuthContext
 - Socket.io integrado — lobby en tiempo real, cuentas de jugador, panel de moderador
 
-Siguiente paso (Actividad 9):
-- Construir el tablero de juego en /game/:code
-- Implementar la lógica de turnos y movimiento de fichas
-- Conectar el estado financiero con los eventos del tablero
+Actividad 9 (en curso) — tablero de juego en /game/:code:
+- Lógica de turnos, dado y movimiento de fichas: implementada (gameSocket.js)
+- Cartas y efectos financieros (mercado1/2, impulsos): implementadas
+- Tablero visual: GameBoard.jsx superpone la imagen oficial
+  (client/src/assets/board.png) sobre un SVG que solo dibuja las fichas —
+  la geometría (posiciones, colores de temporada, casillas) sigue siendo la
+  ya validada, solo cambió el render. Constantes clave en GameBoard.jsx:
+  CX/CY=290, R_IN=98, R_OUT=214 (radios calibrados contra board.png por
+  muestreo de píxeles, no a ojo) — si se reemplaza la imagen por otra versión,
+  hay que recalibrar estos radios.
+- Sincronización financiera en tiempo real: corregida — ver `financial:update`
+  y `financial:totals` arriba; antes la ventana de estado financiero no
+  recibía actualizaciones en vivo por no estar en su room personal.
+- Pendiente: ajustes finos de calibración visual del overlay y otras
+  correcciones puntuales que el usuario está revisando.
 
 ## Mecánica del juego — contexto de negocio
 Tablero:
-- Circular con 4 anillos y casillas: Mercado 1, Mercado 2, Recarga, Salto, Impulsos, Destino
+- Circular, pista única de 24 casillas dividida en 4 cuadrantes de color
+  ("temporadas"): Mercado 1, Mercado 2, Recarga, Salto, Impulsos, Destino
+- Diseño visual = imagen oficial (client/src/assets/board.png), overlay sobre
+  el SVG de fichas — ver GameBoard.jsx
 - 6 fichas de colores: yellow, blue, red, green, purple, gray
 - Máximo 24 jugadores por sesión (4 por color)
 
