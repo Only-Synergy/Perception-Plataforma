@@ -10,7 +10,12 @@ import dotenv from 'dotenv'
 
 dotenv.config()
 
-const { Pool } = pg
+const { Pool, types } = pg
+
+// node-postgres devuelve las columnas NUMERIC como string (para no perder
+// precisión), pero financial_statements las suma directo en el cliente —
+// sin este parser, "800 + '25.00'" concatena en vez de sumar. OID 1700 = numeric.
+types.setTypeParser(1700, (val) => (val === null ? null : parseFloat(val)))
 
 const pool = new Pool({
   connectionString: process.env.DATABASE_URL,

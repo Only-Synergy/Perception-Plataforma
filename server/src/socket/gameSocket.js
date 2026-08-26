@@ -8,7 +8,7 @@
  *   game:roll → servidor valida turno, lanza dado, actualiza posicion en DB
  *   game:rolled (broadcast) → todos ven resultado y posicion nueva
  *   Salto: posicion corregida al inicio de la siguiente temporada
- *   Recarga: aplica salario en flujo_caja segun ciclo economico
+ *   Recarga: aplica el Flujo de Efectivo Mensual completo en flujo_caja segun ciclo economico
  *   Despues de 1.8s: siguiente turno automaticamente
  *   Si el jugador no rueda en 20s: turno se pasa automaticamente
  *
@@ -47,11 +47,8 @@ export function getCurrentColor(state) {
 // ── Defaults para arrays JSONB ────────────────────────────────────────────────
 
 const ACTIVO_LABELS      = ['Bienes Raíces', 'Emprendimientos', 'Servicios Profesionales', 'Acciones']
-const PASIVOS_MALA_LABELS = ['Hipoteca', 'Bancos Caprichos', 'Deudas Terceros Caprichos', 'Tarjetas de Crédito', 'Crédito Automóviles']
 
 const defaultActivos   = () => ACTIVO_LABELS.map(tipo => ({ tipo, costo_compra: 0, costo_inicial: 0 }))
-const defaultPasMala   = () => PASIVOS_MALA_LABELS.map(desc => ({ desc, saldo: 0 }))
-const defaultFC        = () => Array(15).fill(null).map((_, i) => ({ concepto: i === 0 ? 'Ahorros' : '', entrada: 0, salida: 0 }))
 
 // ── Helper: obtener y emitir actualizacion financiera ─────────────────────────
 
@@ -63,12 +60,69 @@ async function patchFS(io, spId, field, value) {
   io.to(`player:${spId}`).emit('financial:update', { field, value })
 }
 
-// Recalcula y emite los totales (ingresos de renta / gastos) al lobby completo,
-// para que el resumen del moderador no quede desactualizado tras una carta.
+// Saldo acumulado de flujo_caja — mismo calculo que "Ahorro" en FinancialStatement.jsx.
+export function computeAhorro(flujoCaja) {
+  let saldo = 0
+  for (const row of Array.isArray(flujoCaja) ? flujoCaja : []) {
+    saldo += (Number(row.entrada) || 0) - (Number(row.salida) || 0)
+  }
+  return saldo
+}
+
+// Ingreso activo de un negocio (Emprendimientos/Servicios Profesionales):
+// con 3+ negocios activos el ingreso pasa a "renta" (ver business_income/
+// professional_income) y deja de contar aqui.
+function sumaNegocioActivo(rows) {
+  const active = (Array.isArray(rows) ? rows : []).filter(r => r.descripcion || r.costo_total || r.saldo || r.flujo_caja_mensual)
+  if (active.length >= 3) return 0
+  return active.reduce((a, r) => a + (Number(r.flujo_caja_mensual) || 0), 0)
+}
+
+// Negocios Percepcion 1: sin umbral, siempre ingreso activo.
+function sumaNegociosPercepcion(rows) {
+  const active = (Array.isArray(rows) ? rows : []).filter(r => r.descripcion || r.costo_total || r.saldo || r.flujo_caja_mensual)
+  return active.reduce((a, r) => a + (Number(r.flujo_caja_mensual) || 0), 0)
+}
+
+// Flujo de Efectivo Mensual completo (ingresos totales - gastos totales) —
+// replica el subconjunto necesario del useMemo `c` de FinancialStatement.jsx
+// para poder usarlo en la Recarga. IMPORTANTE: no hay paquete compartido
+// entre client/ y server/ — si cambia una formula de ingresos/gastos en esa
+// hoja, hay que actualizarla tambien aqui.
+function computeFlujoMensual(fs) {
+  const totalIngresos =
+    (Number(fs.salario) || 0) +
+    sumaNegocioActivo(fs.emprendimientos) +
+    sumaNegocioActivo(fs.servicios_profesionales) +
+    sumaNegociosPercepcion(fs.negocios_percepcion_1) +
+    (Number(fs.real_estate_income)  || 0) +
+    (Number(fs.business_income)     || 0) +
+    (Number(fs.professional_income) || 0) +
+    (Number(fs.dividend_income)     || 0)
+
+  const pasivoEstudiantil        = (fs.pasivos_buena || []).find(r => r.desc === 'Crédito Estudiantil')?.saldo || 0
+  const pasivoPrestamosBancarios = (fs.pasivos_buena || []).find(r => r.desc === 'Préstamos Bancarios')?.saldo || 0
+  const pasivoDeudasTerceros     = (fs.pasivos_buena || []).find(r => r.desc === 'Deudas Terceros')?.saldo || 0
+  const pasivoPrestamoPersonal   = (fs.pasivos_mala  || []).find(r => r.desc === 'Préstamo Bancario Personal')?.saldo || 0
+
+  const totalGastos =
+    (Number(fs.salary_tax) || 0) + (Number(fs.rent) || 0) + (Number(fs.clothing) || 0) + (Number(fs.food) || 0) +
+    (pasivoEstudiantil * 0.006) + (Number(fs.transport) || 0) + ((Number(fs.hijos) || 0) * (Number(fs.costo_por_hijo) || 0)) +
+    (Number(fs.mortgage) || 0) + (Number(fs.car_payment) || 0) + (Number(fs.credit_cards) || 0) + (Number(fs.personal_loan) || 0) +
+    (Number(fs.recreacion_familiar) || 0) + (Number(fs.recreacion_personal) || 0) + (Number(fs.caprichos) || 0) +
+    (pasivoPrestamoPersonal * 0.015) +
+    (pasivoPrestamosBancarios * 0.015) + (pasivoDeudasTerceros * 0.03)
+
+  return totalIngresos - totalGastos
+}
+
+// Recalcula y emite los totales (ingresos de renta / gastos / ahorro) al lobby
+// completo, para que el resumen del moderador no quede desactualizado tras
+// una carta o una Recarga.
 async function emitFinancialTotals(io, code, spId) {
   try {
     const result = await pool.query(
-      `SELECT
+      `SELECT flujo_caja,
          (COALESCE(real_estate_income, 0) + COALESCE(business_income, 0) +
           COALESCE(professional_income, 0) + COALESCE(dividend_income, 0))
                                               AS total_rent_income,
@@ -81,37 +135,56 @@ async function emitFinancialTotals(io, code, spId) {
       [spId]
     )
     if (result.rows.length === 0) return
-    const { total_rent_income, total_expenses } = result.rows[0]
-    io.to(code).emit('financial:totals', { sessionPlayerId: spId, total_rent_income, total_expenses })
+    const { total_rent_income, total_expenses, flujo_caja } = result.rows[0]
+    const ahorro = computeAhorro(flujo_caja)
+    io.to(code).emit('financial:totals', { sessionPlayerId: spId, total_rent_income, total_expenses, ahorro })
   } catch (e) { console.warn('emitFinancialTotals:', e.message) }
 }
 
 // Aplica los efectos financieros de una carta sobre el estado del jugador.
 // extraFee > 0 cuando el jugador reclama una carta cedida (debe pagar la cuota primero).
+// Devuelve { ok, message } — ok:false si no hay fondos, sin aplicar ningun efecto.
 async function applyCardEffects(io, code, spId, card, extraFee = 0) {
   let fs
   try {
     const result = await pool.query(
       `SELECT * FROM financial_statements WHERE session_player_id = $1`, [spId]
     )
-    if (result.rows.length === 0) return
+    if (result.rows.length === 0) return { ok: false, message: 'Estado financiero no encontrado' }
     fs = result.rows[0]
   } catch (err) {
     console.warn('applyCardEffects: no se pudo leer estado financiero:', err.message)
-    return
+    return { ok: false, message: 'Error al leer el estado financiero' }
   }
 
-  // ── flujo_caja: se modifica en memoria y se actualiza de una sola vez ──────
-  const fc    = Array.isArray(fs.flujo_caja) && fs.flujo_caja.length === 15
-    ? [...fs.flujo_caja]
-    : defaultFC()
+  // ── Validacion de fondos — solo compras de Mercado (inmobiliario/acciones) ──
+  // El pago inicial (inmobiliario) o el costo total (acciones) debe salir del
+  // ahorro actual; si el jugador reclama una carta cedida, tambien debe cubrir
+  // la cuota de reclamo. Impulso/Destino no son decisiones de compra.
+  let costoRequerido = 0
+  if (card.type === 'mercado1' || card.type === 'mercado2') {
+    if (card.category === 'inmobiliario') costoRequerido = Number(card.numbers?.inicial) || 0
+    else if (card.category === 'acciones') costoRequerido = (Number(card.numbers?.cantidad) || 1) * (Number(card.numbers?.precio) || 0)
+  }
+  const totalRequerido = costoRequerido + extraFee
+  if (totalRequerido > 0) {
+    const ahorro = computeAhorro(fs.flujo_caja)
+    if (ahorro < totalRequerido) {
+      return {
+        ok: false,
+        message: `Fondos insuficientes: necesita $${totalRequerido.toLocaleString('es-CO')} y su ahorro actual es $${ahorro.toLocaleString('es-CO')}. Considere tomar un préstamo bancario o ceda la carta.`,
+      }
+    }
+  }
+
+  // ── flujo_caja: se modifica en memoria y se actualiza de una sola vez al final ──
+  // Lista dinamica — cada movimiento se agrega al final, sin limite de filas.
+  const fc    = Array.isArray(fs.flujo_caja) ? [...fs.flujo_caja] : []
   let fcDirty = false
 
   const addFC = (concepto, entrada, salida) => {
-    const idx = fc.findIndex(r => !r.concepto || r.concepto === '')
-    if (idx === -1) return  // flujo_caja lleno
-    fc[idx] = { concepto, entrada, salida }
-    fcDirty  = true
+    fc.push({ concepto, entrada, salida })
+    fcDirty = true
   }
 
   // Cuota de reclamo (se aplica antes que los efectos de la carta)
@@ -121,75 +194,77 @@ async function applyCardEffects(io, code, spId, card, extraFee = 0) {
     addFC(card.title, 0, card.numbers.pague)
   }
 
+  // ── Inmobiliario (mercado1/2 — category: inmobiliario) ────────────────────
+  // Cada carta agrega una fila nueva a bienes_raices (una propiedad por carta,
+  // igual que la sub-hoja "Bienes Raíces" del Excel). Los totales de
+  // activos_renta / pasivos_buena para "Bienes Raíces" se calculan en el
+  // cliente a partir de esta lista — aquí solo se persiste la lista y el
+  // espejo de real_estate_income que necesita el resumen del moderador. El
+  // pago inicial sale del ahorro (el resto queda financiado via hip_rem).
+  if ((card.type === 'mercado1' || card.type === 'mercado2') && card.category === 'inmobiliario' && card.numbers?.costo) {
+    if (card.numbers.inicial) addFC(card.title, 0, card.numbers.inicial)
+    try {
+      const rows = Array.isArray(fs.bienes_raices) ? [...fs.bienes_raices] : []
+      rows.push({
+        descripcion:        card.title,
+        costo_total:        card.numbers.costo,
+        pago_inicial:       card.numbers.inicial,
+        hipoteca:           card.numbers.hip_rem || 0,
+        flujo_caja_mensual: card.numbers.ingreso,
+      })
+      await patchFS(io, spId, 'bienes_raices', rows)
+
+      const totalIngreso = rows.reduce((a, r) => a + (Number(r.flujo_caja_mensual) || 0), 0)
+      await patchFS(io, spId, 'real_estate_income', totalIngreso)
+    } catch (e) { console.warn('applyCardEffects bienes_raices:', e.message) }
+  }
+
+  // ── Acciones (mercado1/2 — category: acciones) ────────────────────────────
+  // El costo de la compra y el dividendo (si la accion paga) dependen de
+  // cuantas acciones trae la carta: costo_total = cantidad * precio,
+  // dividendo total = cantidad * dividendo_por_accion. El costo total sale
+  // del ahorro (no hay financiamiento para acciones).
+  // Con dividendos: cuenta como ingreso de renta y va a activos_renta (igual
+  // que Acciones!D27/E26 en el Excel). Sin dividendos: capital puro, activos_capital.
+  if ((card.type === 'mercado1' || card.type === 'mercado2') && card.category === 'acciones' && card.numbers?.ticker) {
+    const tieneDividendos = card.numbers.dividendos === true
+    const activoField = tieneDividendos ? 'activos_renta' : 'activos_capital'
+    const cantidad  = Number(card.numbers.cantidad) || 1
+    const costoTotal = (Number(card.numbers.precio) || 0) * cantidad
+    if (costoTotal > 0) addFC(card.title, 0, costoTotal)
+    try {
+      const rows  = Array.isArray(fs[activoField]) && fs[activoField].length > 0
+        ? [...fs[activoField]]
+        : defaultActivos()
+      const idx   = rows.findIndex(r => r.tipo === 'Acciones')
+      if (idx !== -1) {
+        rows[idx] = {
+          ...rows[idx],
+          costo_compra:  (Number(rows[idx].costo_compra)  || 0) + costoTotal,
+          costo_inicial: (Number(rows[idx].costo_inicial) || 0) + costoTotal,
+        }
+        await patchFS(io, spId, activoField, rows)
+      }
+    } catch (e) { console.warn(`applyCardEffects ${activoField}:`, e.message) }
+
+    if (tieneDividendos && card.numbers.dividendo_por_accion) {
+      try {
+        const dividendoTotal = cantidad * Number(card.numbers.dividendo_por_accion)
+        const newDividend = (Number(fs.dividend_income) || 0) + dividendoTotal
+        await patchFS(io, spId, 'dividend_income', newDividend)
+      } catch (e) { console.warn('applyCardEffects dividend_income:', e.message) }
+    }
+  }
+
+  // Destino: sin efectos automaticos — el moderador gestiona manualmente
+
   if (fcDirty) {
     try { await patchFS(io, spId, 'flujo_caja', fc) }
     catch (e) { console.warn('applyCardEffects flujo_caja:', e.message) }
   }
 
-  // ── Inmobiliario (mercado1/2 — category: inmobiliario) ────────────────────
-  if ((card.type === 'mercado1' || card.type === 'mercado2') && card.category === 'inmobiliario' && card.numbers?.costo) {
-    // activos_renta — acumula en la fila "Bienes Raíces"
-    try {
-      const rows = Array.isArray(fs.activos_renta) && fs.activos_renta.length > 0
-        ? [...fs.activos_renta]
-        : defaultActivos()
-      const idx  = rows.findIndex(r => r.tipo === 'Bienes Raíces')
-      if (idx !== -1) {
-        rows[idx] = {
-          ...rows[idx],
-          costo_compra:  (Number(rows[idx].costo_compra)  || 0) + card.numbers.costo,
-          costo_inicial: (Number(rows[idx].costo_inicial) || 0) + card.numbers.inicial,
-        }
-        await patchFS(io, spId, 'activos_renta', rows)
-      }
-    } catch (e) { console.warn('applyCardEffects activos_renta:', e.message) }
-
-    // real_estate_income — suma el ingreso mensual del inmueble
-    try {
-      const newIncome = (Number(fs.real_estate_income) || 0) + card.numbers.ingreso
-      await patchFS(io, spId, 'real_estate_income', newIncome)
-    } catch (e) { console.warn('applyCardEffects real_estate_income:', e.message) }
-
-    // pasivos_mala — suma la hipoteca/remainder
-    if (card.numbers.hip_rem) {
-      try {
-        const pasivos = Array.isArray(fs.pasivos_mala) && fs.pasivos_mala.length > 0
-          ? [...fs.pasivos_mala]
-          : defaultPasMala()
-        const hipIdx = pasivos.findIndex(p => p.desc === 'Hipoteca')
-        if (hipIdx !== -1) {
-          pasivos[hipIdx] = {
-            ...pasivos[hipIdx],
-            saldo: (Number(pasivos[hipIdx].saldo) || 0) + card.numbers.hip_rem,
-          }
-          await patchFS(io, spId, 'pasivos_mala', pasivos)
-        }
-      } catch (e) { console.warn('applyCardEffects pasivos_mala:', e.message) }
-    }
-  }
-
-  // ── Acciones (mercado1/2 — category: acciones) ────────────────────────────
-  if ((card.type === 'mercado1' || card.type === 'mercado2') && card.category === 'acciones' && card.numbers?.ticker) {
-    try {
-      const rows  = Array.isArray(fs.activos_capital) && fs.activos_capital.length > 0
-        ? [...fs.activos_capital]
-        : defaultActivos()
-      const idx   = rows.findIndex(r => r.tipo === 'Acciones')
-      const valor = Number(card.numbers.precio) || 0
-      if (idx !== -1) {
-        rows[idx] = {
-          ...rows[idx],
-          costo_compra:  (Number(rows[idx].costo_compra)  || 0) + valor,
-          costo_inicial: (Number(rows[idx].costo_inicial) || 0) + valor,
-        }
-        await patchFS(io, spId, 'activos_capital', rows)
-      }
-    } catch (e) { console.warn('applyCardEffects activos_capital:', e.message) }
-  }
-
-  // Destino: sin efectos automaticos — el moderador gestiona manualmente
-
   await emitFinancialTotals(io, code, spId)
+  return { ok: true }
 }
 
 // ── Turnos ────────────────────────────────────────────────────────────────────
@@ -308,28 +383,24 @@ export const registerGameSocket = (io) => {
             values: Array.from({ length: count }, () => Math.floor(Math.random() * 6) + 1),
           }
 
-          // Aplicar salario en flujo_caja
+          // Aplicar el Flujo de Efectivo Mensual completo en flujo_caja (no solo el salario)
           try {
             const fsRes = await pool.query(
-              `SELECT salario, flujo_caja FROM financial_statements WHERE session_player_id = $1`,
+              `SELECT * FROM financial_statements WHERE session_player_id = $1`,
               [sp.id]
             )
             if (fsRes.rows.length > 0) {
-              const salario = Number(fsRes.rows[0].salario) || 0
-              if (salario > 0) {
-                const fc    = Array.isArray(fsRes.rows[0].flujo_caja) && fsRes.rows[0].flujo_caja.length === 15
-                  ? [...fsRes.rows[0].flujo_caja]
-                  : defaultFC()
-                const idx   = fc.findIndex(r => !r.concepto || r.concepto === '')
+              const monto = Math.abs(computeFlujoMensual(fsRes.rows[0]))
+              if (monto !== 0) {
+                const fc    = Array.isArray(fsRes.rows[0].flujo_caja) ? [...fsRes.rows[0].flujo_caja] : []
                 const label = cycle === 'positive' ? 'Recarga (ciclo +)' : 'Recarga (ciclo -)'
-                if (idx !== -1) {
-                  fc[idx] = { concepto: label, entrada: cycle === 'positive' ? salario : 0, salida: cycle === 'negative' ? salario : 0 }
-                  await patchFS(io, sp.id, 'flujo_caja', fc)
-                }
+                fc.push({ concepto: label, entrada: cycle === 'positive' ? monto : 0, salida: cycle === 'negative' ? monto : 0 })
+                await patchFS(io, sp.id, 'flujo_caja', fc)
+                await emitFinancialTotals(io, code, sp.id)
               }
             }
           } catch (fsErr) {
-            console.warn('Recarga: no se pudo aplicar salario:', fsErr.message)
+            console.warn('Recarga: no se pudo aplicar el flujo mensual:', fsErr.message)
           }
         }
 
@@ -373,14 +444,20 @@ export const registerGameSocket = (io) => {
     })
 
     // Jugador toma la carta (dueno original) — aplica efectos y descarta para todos
+    // Si no tiene fondos suficientes, la carta NO se descarta — el jugador puede pasarla.
     socket.on('game:card:accept', async ({ card }) => {
       const { user, code } = socket.data
       if (!user || user.role !== 'player' || !code || !card) return
 
       try {
-        await applyCardEffects(io, code, user.sessionPlayerId, card, 0)
+        const result = await applyCardEffects(io, code, user.sessionPlayerId, card, 0)
+        if (!result.ok) {
+          socket.emit('game:card:funds_error', { message: result.message })
+          return
+        }
       } catch (err) {
         console.error('Error en game:card:accept:', err)
+        return
       }
 
       io.to(code).emit('game:card:dismissed')
@@ -394,14 +471,20 @@ export const registerGameSocket = (io) => {
     })
 
     // Otro jugador reclama la carta cedida (paga la cuota y recibe sus efectos)
+    // Si no tiene fondos para la cuota + el costo, la carta sigue cedida.
     socket.on('game:card:claim', async ({ card }) => {
       const { user, code } = socket.data
       if (!user || user.role !== 'player' || !code || !card) return
 
       try {
-        await applyCardEffects(io, code, user.sessionPlayerId, card, CLAIM_FEE)
+        const result = await applyCardEffects(io, code, user.sessionPlayerId, card, CLAIM_FEE)
+        if (!result.ok) {
+          socket.emit('game:card:funds_error', { message: result.message })
+          return
+        }
       } catch (err) {
         console.error('Error en game:card:claim:', err)
+        return
       }
 
       io.to(code).emit('game:card:claimed', { sessionPlayerId: user.sessionPlayerId })

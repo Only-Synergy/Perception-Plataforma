@@ -24,7 +24,7 @@
 
 import jwt from 'jsonwebtoken'
 import pool from '../config/db.js'
-import { gameStates, getCurrentColor, startGame } from './gameSocket.js'
+import { gameStates, getCurrentColor, startGame, computeAhorro } from './gameSocket.js'
 
 // sessionCode -> Map<sessionPlayerId, socketId>
 const activePlayers = new Map()
@@ -43,22 +43,10 @@ function isPlayerOnline(code, sessionPlayerId) {
 }
 
 // Query de jugadores con estado financiero (para sesiones activas)
+// flujo_caja se trae solo para calcular "ahorro" en JS (computeAhorro) — se
+// descarta antes de mandarlo al cliente, ver mapeo de "players" mas abajo.
 const PLAYERS_WITH_FINANCIALS = `
-  SELECT sp.id, sp.name, sp.color, sp.position,
-         COALESCE(fs.savings, 0)              AS savings,
-         COALESCE(fs.real_estate_income, 0)   AS real_estate_income,
-         COALESCE(fs.business_income, 0)      AS business_income,
-         COALESCE(fs.professional_income, 0)  AS professional_income,
-         COALESCE(fs.dividend_income, 0)      AS dividend_income,
-         COALESCE(fs.salary_tax, 0)           AS salary_tax,
-         COALESCE(fs.rent, 0)                 AS rent,
-         COALESCE(fs.food, 0)                 AS food,
-         COALESCE(fs.transport, 0)            AS transport,
-         COALESCE(fs.clothing, 0)             AS clothing,
-         COALESCE(fs.mortgage, 0)             AS mortgage,
-         COALESCE(fs.credit_cards, 0)         AS credit_cards,
-         COALESCE(fs.car_payment, 0)          AS car_payment,
-         COALESCE(fs.personal_loan, 0)        AS personal_loan,
+  SELECT sp.id, sp.name, sp.color, sp.position, fs.flujo_caja,
          (COALESCE(fs.real_estate_income, 0) + COALESCE(fs.business_income, 0) +
           COALESCE(fs.professional_income, 0) + COALESCE(fs.dividend_income, 0))
                                               AS total_rent_income,
@@ -156,10 +144,14 @@ export const registerSessionSocket = (io) => {
           [session.id]
         )
 
-        const players = playersResult.rows.map(p => ({
-          ...p,
-          online: isPlayerOnline(upperCode, p.id),
-        }))
+        const players = playersResult.rows.map(p => {
+          const { flujo_caja, ...rest } = p
+          return {
+            ...rest,
+            ahorro: flujo_caja !== undefined ? computeAhorro(flujo_caja) : undefined,
+            online: isPlayerOnline(upperCode, p.id),
+          }
+        })
 
         socket.emit('lobby:state', {
           session: {

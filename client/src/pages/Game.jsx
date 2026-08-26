@@ -36,6 +36,7 @@ export default function Game() {
   const [activeCard,  setActiveCard]  = useState(null)
   const [cardOwner,   setCardOwner]   = useState(null)   // sessionPlayerId que cayo en la casilla
   const [cardState,   setCardState]   = useState(null)   // 'owned' | 'passed'
+  const [cardAlert,   setCardAlert]   = useState(null)   // mensaje de fondos insuficientes (la carta sigue activa)
 
   // Ref para acceder a players desde dentro de callbacks de socket sin re-registrar listeners
   const playersRef = useRef([])
@@ -90,6 +91,7 @@ export default function Game() {
       }, ...prev].slice(0, 8))
 
       // Mostrar carta si la casilla lo requiere
+      setCardAlert(null)
       if (CARD_CASILLAS.has(data.casilla)) {
         const rollingPlayer = playersRef.current.find(p => p.id === data.sessionPlayerId)
         const pLevel = rollingPlayer?.perceptionLevel || 1
@@ -120,17 +122,20 @@ export default function Game() {
     socket.on('game:card:passed',  ({ sessionPlayerId: sp }) => {
       setCardOwner(sp)
       setCardState('passed')
+      setCardAlert(null)
     })
     socket.on('game:card:claimed',   () => {
-      setActiveCard(null); setCardOwner(null); setCardState(null)
+      setActiveCard(null); setCardOwner(null); setCardState(null); setCardAlert(null)
     })
     socket.on('game:card:dismissed', () => {
-      setActiveCard(null); setCardOwner(null); setCardState(null)
+      setActiveCard(null); setCardOwner(null); setCardState(null); setCardAlert(null)
     })
+    // El servidor rechazo la compra por fondos insuficientes — la carta sigue activa
+    socket.on('game:card:funds_error', ({ message }) => setCardAlert(message))
 
-    socket.on('financial:totals', ({ sessionPlayerId, total_rent_income, total_expenses }) => {
+    socket.on('financial:totals', ({ sessionPlayerId, total_rent_income, total_expenses, ahorro }) => {
       setPlayers(prev => prev.map(p =>
-        p.id === sessionPlayerId ? { ...p, total_rent_income, total_expenses } : p
+        p.id === sessionPlayerId ? { ...p, total_rent_income, total_expenses, ahorro } : p
       ))
     })
 
@@ -158,6 +163,7 @@ export default function Game() {
       socket.off('game:card:passed')
       socket.off('game:card:claimed')
       socket.off('game:card:dismissed')
+      socket.off('game:card:funds_error')
       socket.off('financial:totals')
       socket.off('game:perception:updated')
     }
@@ -171,11 +177,12 @@ export default function Game() {
     socket?.emit('game:perception:set', { level })
   }
 
-  // El jugador toma la carta — el servidor aplica los efectos financieros y descarta
+  // El jugador toma la carta — el servidor aplica los efectos financieros y descarta.
+  // La carta se limpia solo cuando llega game:card:dismissed (o game:card:funds_error
+  // si no hay fondos — en ese caso la carta sigue activa para poder pasarla).
   const handleCardAccept  = () => {
     if (!activeCard) return
     socket?.emit('game:card:accept', { card: activeCard })
-    setActiveCard(null); setCardOwner(null); setCardState(null)
   }
   // El jugador cede la carta — queda disponible para otros
   const handleCardPass    = () => socket?.emit('game:card:pass')
@@ -265,6 +272,7 @@ export default function Game() {
             activeCard={activeCard}
             cardOwner={cardOwner}
             cardState={cardState}
+            cardAlert={cardAlert}
             onCardAccept={handleCardAccept}
             onCardPass={handleCardPass}
             onCardClaim={handleCardClaim}

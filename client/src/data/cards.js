@@ -31,7 +31,9 @@ export const CARDS = [
     perception: 1,
     title: 'Acciones Banco Nacional',
     body: 'Empresa financiera sólida con trayectoria de más de 50 años en el mercado. Pago de dividendos anuales constantes.',
-    numbers: { ticker: 'BNAL', precio: 10, rango: '$ 8 - $ 25', dividendos: true },
+    // cantidad y dividendo_por_accion son valores de prueba — se reemplazan cuando entren las cartas oficiales.
+    // costo_total (activos) y dividendo total (dividend_income) se calculan como cantidad * precio / cantidad * dividendo_por_accion.
+    numbers: { ticker: 'BNAL', precio: 10, cantidad: 50, rango: '$ 8 - $ 25', dividendos: true, dividendo_por_accion: 0.5 },
   },
   {
     id: 'mercado1_p1_apartamento',
@@ -63,7 +65,7 @@ export const CARDS = [
     perception: 2,
     title: 'Acciones empresa de petróleo Oil Corp',
     body: '¡Guerra comercial en puerta! Sector energético bajo presión. Posible rebote si se firman acuerdos internacionales.',
-    numbers: { ticker: 'OILC', precio: 5, rango: '$ 0 - $ 50', dividendos: false },
+    numbers: { ticker: 'OILC', precio: 5, cantidad: 20, rango: '$ 0 - $ 50', dividendos: false },
   },
 
   // ── MERCADO 1 — Nivel 3 ─────────────────────────────────────────────────
@@ -85,7 +87,7 @@ export const CARDS = [
     perception: 3,
     title: 'Acciones NovaTech — empresa de inteligencia artificial',
     body: 'Startup tecnológica en fase de expansión global. Contrato millonario con gobierno federal recién firmado.',
-    numbers: { ticker: 'NVTK', precio: 120, rango: '$ 80 - $ 500', dividendos: false },
+    numbers: { ticker: 'NVTK', precio: 120, cantidad: 5, rango: '$ 80 - $ 500', dividendos: false },
   },
 
   // ── MERCADO 2 — Nivel 1 ─────────────────────────────────────────────────

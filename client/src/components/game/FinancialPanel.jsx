@@ -29,7 +29,7 @@ function ModeratorOverview({ players }) {
   return (
     <div className="space-y-2">
       {players.map(p => {
-        const flow    = (p.total_rent_income ?? 0) - (p.total_expenses ?? 0)
+        const ahorro  = p.ahorro ?? 0
         const isLibre = (p.total_rent_income ?? 0) > (p.total_expenses ?? 0)
         const level   = p.perceptionLevel || 1
         return (
@@ -44,9 +44,9 @@ function ModeratorOverview({ players }) {
               {isLibre && <span className="font-mono text-xs text-green-400">LF</span>}
             </div>
             <div className="flex justify-between">
-              <span className="font-mono text-xs text-synergy-muted">Flujo</span>
-              <span className={`font-mono text-xs ${flow >= 0 ? 'text-green-400' : 'text-red-400'}`}>
-                {flow >= 0 ? '+' : ''}{flow.toLocaleString('es-CO')}
+              <span className="font-mono text-xs text-synergy-muted">Ahorro</span>
+              <span className={`font-mono text-xs ${ahorro >= 0 ? 'text-green-400' : 'text-red-400'}`}>
+                {ahorro >= 0 ? '+' : ''}{ahorro.toLocaleString('es-CO')}
               </span>
             </div>
           </div>
@@ -83,7 +83,8 @@ function PerceptionLevel({ level, onChange }) {
 
 // cardState: 'owned' | 'passed' | null
 // isOwner: true si este cliente es quien cayo en la casilla
-function CardsZone({ card, cardState, isOwner, isModerator, onAccept, onPass, onClaim, onDismiss }) {
+// cardAlert: mensaje del servidor (ej. fondos insuficientes) — la carta sigue activa, no se descarta
+function CardsZone({ card, cardState, isOwner, isModerator, cardAlert, onAccept, onPass, onClaim, onDismiss }) {
   return (
     <div>
       <p className="font-mono text-xs text-synergy-muted tracking-widest uppercase mb-2">Carta activa</p>
@@ -95,6 +96,12 @@ function CardsZone({ card, cardState, isOwner, isModerator, onAccept, onPass, on
             onAccept={isOwner && cardState === 'owned' ? onAccept : null}
             onReject={isOwner && cardState === 'owned' ? onPass   : null}
           />
+
+          {cardAlert && (
+            <p className="font-body text-xs text-red-400 bg-red-900/20 border border-red-700/40 rounded-sm px-2 py-1.5 text-center">
+              {cardAlert}
+            </p>
+          )}
 
           {/* Jugador dueno — carta ya cedida, espera que alguien la tome */}
           {isOwner && cardState === 'passed' && (
@@ -150,6 +157,7 @@ export default function FinancialPanel({
   activeCard,
   cardOwner,
   cardState,
+  cardAlert,
   onCardAccept,
   onCardPass,
   onCardClaim,
@@ -202,6 +210,7 @@ export default function FinancialPanel({
           cardState={cardState}
           isOwner={isOwner}
           isModerator={isModerator}
+          cardAlert={cardAlert}
           onAccept={onCardAccept}
           onPass={onCardPass}
           onClaim={onCardClaim}

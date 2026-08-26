@@ -8,20 +8,22 @@
 import pool from '../config/db.js'
 
 const ALLOWED_FIELDS = new Set([
-  // Existentes en DB
   'real_estate_income', 'business_income', 'professional_income', 'dividend_income',
   'salary_tax', 'rent', 'food', 'transport', 'clothing',
-  'mortgage', 'credit_cards', 'car_payment', 'personal_loan', 'savings',
-  // Nuevos (requieren ALTER TABLE en Supabase)
+  'mortgage', 'credit_cards', 'car_payment', 'personal_loan',
   'nombre', 'profesion',
-  'salario', 'autoempleo_emp1', 'autoempleo_emp2', 'autoempleo_sp1', 'autoempleo_sp2',
-  'prestamo_estudiantil', 'hijos', 'costo_por_hijo',
+  'salario', 'hijos', 'costo_por_hijo',
   'recreacion_familiar', 'recreacion_personal', 'caprichos',
-  'prestamos_bancarios_activos', 'deudas_terceros_activos',
   'activos_capital', 'activos_renta',
   'pasivos_buena', 'pasivos_mala',
+  'emprendimientos', 'servicios_profesionales',
+  'bienes_raices', 'negocios_percepcion_1',
   'flujo_caja',
 ])
+// prestamo_estudiantil, prestamos_bancarios_activos, deudas_terceros_activos y
+// autoempleo_emp1/emp2/sp1/sp2 dejaron de ser campos editables — ahora se
+// calculan en el cliente a partir de pasivos_buena/pasivos_mala y de
+// emprendimientos/servicios_profesionales (ver FinancialStatement.jsx).
 
 export const getStatement = async (req, res) => {
   const { sessionPlayerId } = req.params
