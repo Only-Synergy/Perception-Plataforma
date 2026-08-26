@@ -22,3 +22,16 @@ dist-ssr
 *.njsproj
 *.sln
 *.sw?
+
+# Variables de entorno y secretos — nunca commitear (DATABASE_URL, JWT_SECRET, etc.)
+.env
+.env.*
+!.env.example
+
+# Instrucciones locales de Claude Code — no se comparten via el repo
+CLAUDE.md
+
+# Hojas de referencia con datos internos del juego (no son codigo fuente)
+*.xlsx
+*.xlsm
+~$*
