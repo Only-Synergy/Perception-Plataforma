@@ -19,9 +19,8 @@
 import { useState, useEffect, useMemo, useRef } from 'react'
 import { useSearchParams } from 'react-router-dom'
 import { io } from 'socket.io-client'
-
-const API        = import.meta.env.VITE_API_URL        || 'http://localhost:3001/api'
-const SOCKET_URL = import.meta.env.VITE_SOCKET_URL     || 'http://localhost:3001'
+import { BASE_URL as API } from '../services/api'
+import { SOCKET_URL } from '../hooks/useSocket'
 
 const fmt = (n) => {
   const num = Number(n)
@@ -153,6 +152,7 @@ const S = {
   page:  { background: '#fff', fontFamily: 'Arial, Helvetica, sans-serif', fontSize: 11, padding: '20px 28px', minHeight: '100vh', color: '#222' },
   table: { borderCollapse: 'collapse', width: '100%', marginBottom: 0 },
   th:    { background: '#8B0000', color: '#fff', fontWeight: 'bold', fontSize: 11, padding: '4px 7px', textAlign: 'left',  border: '1px solid #aaa' },
+  tdh:   { background: '#BF8F00', color: '#fff', fontWeight: 'bold', fontSize: 11, padding: '4px 7px', textAlign: 'left',  border: '1px solid #aaa' },
   tg:    { background: '#70AD47', color: '#fff', fontWeight: 'bold', fontSize: 11, padding: '4px 7px', textAlign: 'left',  border: '1px solid #aaa' },
   thR:   { background: '#8B0000', color: '#fff', fontWeight: 'bold', fontSize: 11, padding: '4px 7px', textAlign: 'right', border: '1px solid #aaa' },
   td:    { fontSize: 11, padding: '2px 7px', border: '1px solid #ddd' },
@@ -691,7 +691,7 @@ export default function FinancialStatement() {
       <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 40, marginTop: 25 }}>
         <table style={S.table}>
           <thead>
-            <tr><td colSpan={2} style={S.th}>PASIVOS — DEUDA BUENA</td></tr>
+            <tr><td colSpan={2} style={S.tdh}>PASIVOS — DEUDA BUENA</td></tr>
             <tr><td style={S.th}>Descripción</td><td style={S.thR}>Saldo</td></tr>
           </thead>
           <tbody>

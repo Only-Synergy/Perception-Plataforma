@@ -20,6 +20,16 @@ import { registerGameSocket } from './socket/gameSocket.js'
 
 dotenv.config()
 
+process.on('uncaughtException', (err) => {
+  console.error('Excepcion no capturada:', err)
+  process.exit(1)
+})
+
+process.on('unhandledRejection', (err) => {
+  console.error('Promesa rechazada sin capturar:', err)
+  process.exit(1)
+})
+
 const app = express()
 const httpServer = createServer(app)
 const PORT = process.env.PORT || 3001
@@ -27,6 +37,13 @@ const PORT = process.env.PORT || 3001
 const allowedOrigin = process.env.NODE_ENV === 'production'
   ? process.env.CLIENT_URL
   : 'http://localhost:5173'
+
+// Sin CLIENT_URL en produccion, CORS (REST y Socket.io) queda roto en silencio
+// (origin: undefined bloquea todo) — mejor fallar rapido con un mensaje claro.
+if (process.env.NODE_ENV === 'production' && !allowedOrigin) {
+  console.error('Falta la variable de entorno CLIENT_URL en produccion. Abortando arranque.')
+  process.exit(1)
+}
 
 // Seguridad: headers HTTP (X-Frame-Options, X-Content-Type-Options, HSTS, etc.)
 app.use(helmet())
@@ -64,6 +81,12 @@ app.use('/api/financial-statements', financialRoutes)
 // Health check
 app.get('/api/health', (req, res) => {
   res.json({ status: 'ok', message: 'Perception API funcionando' })
+})
+
+// Middleware de error final — evita exponer el stack trace al cliente
+app.use((err, req, res, next) => {
+  console.error('Error no manejado en request:', err)
+  res.status(500).json({ error: 'Error interno del servidor' })
 })
 
 httpServer.listen(PORT, () => {

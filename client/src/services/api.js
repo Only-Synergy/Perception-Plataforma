@@ -6,7 +6,7 @@
  * El token JWT se adjunta automaticamente en cada request que lo requiera.
  */
 
-const BASE_URL = import.meta.env.VITE_API_URL || 'http://localhost:3001/api'
+export const BASE_URL = import.meta.env.VITE_API_URL || 'http://localhost:3001/api'
 
 const getToken = () => sessionStorage.getItem('token')
 
@@ -29,6 +29,17 @@ const request = async (endpoint, options = {}) => {
   const data = await response.json()
 
   if (!response.ok) {
+    // Mensajes exactos que emite verifyToken (auth.js) cuando el JWT falta o ya no es
+    // valido — distinto de un 401 de credenciales incorrectas en login/registro.
+    const sessionExpired = (response.status === 401 || response.status === 403)
+      && (data.error === 'Token requerido' || data.error === 'Token inválido o expirado')
+
+    if (sessionExpired) {
+      sessionStorage.removeItem('token')
+      sessionStorage.removeItem('user')
+      window.location.href = '/login'
+    }
+
     throw new Error(data.error || 'Error en el servidor')
   }
 

@@ -18,7 +18,7 @@ export default function Game() {
   const { code } = useParams()
   const { user, token } = useAuth()
   const navigate = useNavigate()
-  const { socket, connected } = useSocket()
+  const { socket, connected, connectError } = useSocket()
 
   const [session, setSession]   = useState(null)
   const [players, setPlayers]   = useState([])
@@ -219,6 +219,11 @@ export default function Game() {
           <span className="font-mono text-xs text-synergy-muted tracking-widest uppercase">Perception</span>
           <span className="font-mono text-sm font-bold text-white tracking-[0.2em]">{code}</span>
           <span className={`w-2 h-2 rounded-full ${connected ? 'bg-green-400' : 'bg-red-500'}`} />
+          {!connected && (
+            <span className="font-mono text-xs text-synergy-muted">
+              {connectError ? 'Sin conexión al servidor' : 'Reconectando...'}
+            </span>
+          )}
           {gamePaused && (
             <span className="font-mono text-xs text-yellow-400 tracking-widest uppercase">Pausado</span>
           )}

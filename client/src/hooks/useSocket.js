@@ -9,11 +9,12 @@
 import { useEffect, useState } from 'react'
 import { io } from 'socket.io-client'
 
-const SOCKET_URL = import.meta.env.VITE_SOCKET_URL || 'http://localhost:3001'
+export const SOCKET_URL = import.meta.env.VITE_SOCKET_URL || 'http://localhost:3001'
 
 export const useSocket = () => {
   const [socket, setSocket] = useState(null)
   const [connected, setConnected] = useState(false)
+  const [connectError, setConnectError] = useState(null)
 
   useEffect(() => {
     // El token se envia en el handshake para autenticacion a nivel de conexion
@@ -23,8 +24,9 @@ export const useSocket = () => {
       auth: { token }
     })
 
-    newSocket.on('connect', () => setConnected(true))
+    newSocket.on('connect', () => { setConnected(true); setConnectError(null) })
     newSocket.on('disconnect', () => setConnected(false))
+    newSocket.on('connect_error', (err) => setConnectError(err.message || 'No se pudo conectar al servidor'))
 
     setSocket(newSocket)
 
@@ -33,5 +35,5 @@ export const useSocket = () => {
     }
   }, [])
 
-  return { socket, connected }
+  return { socket, connected, connectError }
 }

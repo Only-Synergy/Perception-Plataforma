@@ -34,7 +34,7 @@ export default function Lobby() {
   const { code } = useParams()
   const { user, token } = useAuth()
   const navigate = useNavigate()
-  const { socket, connected } = useSocket()
+  const { socket, connected, connectError } = useSocket()
 
   const [players, setPlayers] = useState([])
   const [cycle, setCycle] = useState('positive')
@@ -196,7 +196,7 @@ export default function Lobby() {
             <div className="flex items-center gap-2">
               <div className={`w-2 h-2 rounded-full transition-colors ${connected ? 'bg-green-400' : 'bg-red-500 animate-pulse'}`} />
               <span className="font-mono text-xs text-synergy-muted">
-                {connected ? 'Conectado' : 'Reconectando...'}
+                {connected ? 'Conectado' : connectError ? 'Sin conexión al servidor' : 'Reconectando...'}
               </span>
             </div>
           </div>
