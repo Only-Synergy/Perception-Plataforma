@@ -310,7 +310,12 @@ async function applyCardEffects(io, code, spId, card, extraFee = 0, opts = {}) {
   if (isAcciones && !(Number.isInteger(cantidad) && cantidad > 0)) {
     return { ok: false, message: `Indique cuantas acciones desea ${vender ? 'vender' : 'comprar'} (numero entero mayor a 0).` }
   }
-  const precioVenta = Number(opts.precioVenta)
+  // Precio de venta: si la carta trae la oferta (numbers.ofrece), manda el
+  // servidor y se ignora lo que envie el cliente. Si no (cartas de "ganancia
+  // esperada", pendientes de regla — ver cartas-ambiguas.md), el precio del
+  // cliente se acota mas abajo a 2x el costo_total de la propiedad elegida.
+  const ofreceCarta = Number(card.numbers?.ofrece) || 0
+  const precioVenta = ofreceCarta > 0 ? ofreceCarta : Number(opts.precioVenta)
   if (isVentaPropiedad && !(Number.isInteger(precioVenta) && precioVenta > 0)) {
     return { ok: false, message: 'Indique el precio de venta de la propiedad (numero entero mayor a 0).' }
   }
@@ -361,6 +366,11 @@ async function applyCardEffects(io, code, spId, card, extraFee = 0, opts = {}) {
           dividendos: numbers.dividendos, rendimientoPct: numbers.rendimiento_pct,
         })
   } else if (isVentaPropiedad) {
+    const filaVenta = Array.isArray(fs.bienes_raices) ? fs.bienes_raices[Number(opts.propiedadIdx)] : null
+    const topeVenta = 2 * (Number(filaVenta?.costo_total) || 0)
+    if (ofreceCarta === 0 && filaVenta && precioVenta > topeVenta) {
+      return { ok: false, message: `El precio de venta no puede superar $${topeVenta.toLocaleString('es-CO')} (2 veces el costo de la propiedad).` }
+    }
     engine = sellPropiedad(fs, { index: opts.propiedadIdx, precio: precioVenta, descripcion: opts.propiedadDesc })
   }
   if (engine && !engine.ok) return { ok: false, message: engine.message }

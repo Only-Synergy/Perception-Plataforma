@@ -74,11 +74,11 @@ export const registerSessionSocket = (io) => {
 
     socket.on('lobby:join', async ({ code }) => {
       try {
+        if (typeof code !== 'string') return
         const upperCode = code.toUpperCase()
-        socket.data.code = upperCode
 
         const sessionResult = await pool.query(
-          `SELECT id, code, status, economic_cycle, economic_level FROM game_sessions WHERE code = $1`,
+          `SELECT id, code, status, economic_cycle, economic_level, moderator_id FROM game_sessions WHERE code = $1`,
           [upperCode]
         )
 
@@ -88,6 +88,33 @@ export const registerSessionSocket = (io) => {
         }
 
         const session = sessionResult.rows[0]
+        const { user } = socket.data
+
+        // Autorizacion: el moderador debe ser el dueno de la sesion y el jugador
+        // debe pertenecer a ella con el mismo session_player de su JWT. Solo
+        // entonces se fija socket.data.code — todos los handlers de juego
+        // (gameSocket.js) confian en ese codigo y en user.sessionPlayerId.
+        let sp = null
+        if (user.role === 'moderator') {
+          if (session.moderator_id !== user.id) {
+            socket.emit('session:error', { message: 'No tienes acceso a esta sesion' })
+            return
+          }
+        } else if (user.role === 'player') {
+          const spResult = await pool.query(
+            `SELECT id, name, color FROM session_players
+             WHERE session_id = $1 AND player_id = $2`,
+            [session.id, user.id]
+          )
+          sp = spResult.rows[0] || null
+          if (!sp || sp.id !== user.sessionPlayerId) {
+            socket.emit('session:error', { message: 'No perteneces a esta sesion' })
+            return
+          }
+        } else {
+          return
+        }
+        socket.data.code = upperCode
 
         // Partida terminada: solo se avisa, sin unirlo a la room ni a los turnos
         if (session.status === 'finished') {
@@ -109,18 +136,9 @@ export const registerSessionSocket = (io) => {
 
         socket.join(upperCode)
 
-        const { user } = socket.data
-
-        // Para jugadores: registrar conexion activa
+        // Para jugadores: registrar conexion activa (sp ya validado arriba)
         if (user.role === 'player') {
-          const spResult = await pool.query(
-            `SELECT id, name, color FROM session_players
-             WHERE session_id = $1 AND player_id = $2`,
-            [session.id, user.id]
-          )
-
-          if (spResult.rows.length > 0) {
-            const sp = spResult.rows[0]
+          if (sp) {
             socket.data.sessionPlayerId = sp.id
             socket.data.playerName      = sp.name
             socket.data.playerColor     = sp.color
