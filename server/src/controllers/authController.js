@@ -1,23 +1,52 @@
 /*
  * authController.js
  * Maneja las tres operaciones de acceso a la plataforma:
- *   - register: crea un nuevo usuario con rol moderador
+ *   - register: crea un nuevo usuario con rol moderador (exige adminCode = ADMIN_CODE del env)
  *   - login: autentica un moderador y devuelve un token JWT
  *   - joinAsPlayer: permite a un jugador unirse a una sesion activa usando un codigo
+ *     (color asignado por round-robin: el de menos jugadores, max 4 por color)
  * Las contrasenas se almacenan encriptadas con bcrypt, nunca en texto plano.
  * Los tokens JWT tienen validez de 7 dias para moderadores y 12 horas para jugadores.
  */
 
+import crypto from 'crypto'
 import bcrypt from 'bcryptjs'
 import jwt from 'jsonwebtoken'
 import pool from '../config/db.js'
-    
-// Registro de moderador
+import { PASSWORD_RULE, PASSWORD_RULE_MSG } from './playerController.js'
+
+// Compara el codigo recibido con ADMIN_CODE en tiempo constante.
+// timingSafeEqual exige buffers del mismo largo: si difieren se compara el
+// esperado consigo mismo (para no filtrar el largo por tiempo) y se rechaza.
+function isValidAdminCode(received, expected) {
+  const a = Buffer.from(String(received ?? ''))
+  const b = Buffer.from(expected)
+  if (a.length !== b.length) {
+    crypto.timingSafeEqual(b, b)
+    return false
+  }
+  return crypto.timingSafeEqual(a, b)
+}
+
+// Registro de moderador — protegido por ADMIN_CODE (env). Sin ADMIN_CODE
+// definido el registro queda deshabilitado.
 export const register = async (req, res) => {
-  const { name, email, password } = req.body
+  const { name, email, password, adminCode } = req.body
+
+  const expectedCode = process.env.ADMIN_CODE
+  if (!expectedCode) {
+    return res.status(403).json({ error: 'Registro de moderadores deshabilitado' })
+  }
+  if (!isValidAdminCode(adminCode, expectedCode)) {
+    return res.status(403).json({ error: 'Codigo de administrador invalido' })
+  }
 
   if (!name || !email || !password) {
     return res.status(400).json({ error: 'Todos los campos son requeridos' })
+  }
+
+  if (!PASSWORD_RULE.test(password)) {
+    return res.status(400).json({ error: PASSWORD_RULE_MSG })
   }
 
   try {
@@ -150,18 +179,23 @@ export const joinAsPlayer = async (req, res) => {
       return res.json({ sessionPlayer: existing, session, token, reconnected: true })
     }
 
-    // Asignar color disponible (max 4 jugadores por color)
+    // Asignar color por round-robin: el color con menos jugadores (max 4 por
+    // color), desempatando por el orden fijo de colores. Asi los primeros 6
+    // jugadores reciben colores distintos y del 7 en adelante se comparten.
     const colors = ['yellow', 'blue', 'red', 'green', 'purple', 'gray']
+    const countsResult = await pool.query(
+      `SELECT color, COUNT(*)::int AS count FROM session_players
+       WHERE session_id = $1 GROUP BY color`,
+      [session.id]
+    )
+    const counts = Object.fromEntries(countsResult.rows.map(r => [r.color, r.count]))
     let assignedColor = null
-
+    let minCount = 4
     for (const color of colors) {
-      const count = await pool.query(
-        `SELECT COUNT(*) FROM session_players WHERE session_id = $1 AND color = $2`,
-        [session.id, color]
-      )
-      if (parseInt(count.rows[0].count) < 4) {
+      const count = counts[color] || 0
+      if (count < minCount) {
         assignedColor = color
-        break
+        minCount = count
       }
     }
 

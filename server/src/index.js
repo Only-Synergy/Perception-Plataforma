@@ -31,6 +31,9 @@ process.on('unhandledRejection', (err) => {
 })
 
 const app = express()
+// Railway/Vercel ponen un proxy delante: confiar en el primer salto para que
+// express-rate-limit use la IP real del cliente y no la del proxy.
+app.set('trust proxy', 1)
 const httpServer = createServer(app)
 const PORT = process.env.PORT || 3001
 

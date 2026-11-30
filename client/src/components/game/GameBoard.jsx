@@ -5,6 +5,7 @@
  * El diseño visual del tablero (colores, textos, logo) viene de la imagen
  * oficial (board.png); este componente solo posiciona las fichas encima,
  * usando la misma geometria polar que ya validó el diseño original.
+ * Hay una sola ficha por color (todos los jugadores del color la comparten).
  */
 
 import board from '../../assets/board.png'
@@ -36,8 +37,17 @@ function polarToXY(r, angleDeg) {
 }
 
 function PlayerPieces({ players, activeTurnColor }) {
-  const byPos = {}
+  // La ficha es compartida por color: se dibuja una sola por color
+  const pieces = []
+  const seen   = new Set()
   players.forEach(p => {
+    if (seen.has(p.color)) return
+    seen.add(p.color)
+    pieces.push(p)
+  })
+
+  const byPos = {}
+  pieces.forEach(p => {
     const pos = p.position ?? 0
     ;(byPos[pos] || (byPos[pos] = [])).push(p)
   })
@@ -57,7 +67,7 @@ function PlayerPieces({ players, activeTurnColor }) {
       const isActiveTurn = player.color === activeTurnColor
 
       return (
-        <g key={player.id}>
+        <g key={player.color}>
           {isActiveTurn && (
             <circle cx={cx} cy={cy} r={14}
               fill="none" stroke="#fff" strokeWidth={1.5}
@@ -74,7 +84,7 @@ function PlayerPieces({ players, activeTurnColor }) {
   })
 }
 
-export default function GameBoard({ session, players, myPlayer, isModerator, activeTurnColor }) {
+export default function GameBoard({ players, myPlayer, activeTurnColor }) {
   return (
     <div className="flex flex-col items-center gap-3 w-full h-full">
 

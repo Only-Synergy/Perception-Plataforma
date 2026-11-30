@@ -1,8 +1,13 @@
 /*
  * GameCards.jsx
  * Template visual de las cartas del juego.
- * Recibe los datos de la carta como props y renderiza el diseño correspondiente.
- * Para cambiar textos o valores, editar cards.js — no este archivo.
+ * Recibe la carta tal cual la manda el servidor (server/src/data/cards.js):
+ * { type, perception, subtype, category, title, body, numbers }.
+ * El body conserva saltos de linea (preguntas a., b., c.); los numeros se
+ * muestran segun la categoria (inmobiliario, acciones, negocio) o, si no
+ * tiene, segun los campos que traiga (impulso, demanda, costo_texto).
+ * `children` se pinta sobre los botones (ej. input de cantidad de acciones).
+ * Si la carta trae numbers.efectos (efectos especificos), se resume cada paso.
  */
 
 // Colores de fondo del footer por nivel de percepción
@@ -20,11 +25,81 @@ const TYPE_COLORS = {
   destino:   '#2a2a4a',
 }
 
-export default function GameCard({ card, onAccept, onReject }) {
+const TYPE_LABELS = {
+  mercado1: 'Mercado 1',
+  mercado2: 'Mercado 2',
+  impulso:  'Impulso',
+  destino:  'Destino',
+}
+
+const isNum = (v) => typeof v === 'number' && !Number.isNaN(v)
+const money = (v) => (isNum(v) ? `$${v.toLocaleString('es-CO')}` : v)
+
+// Filas [etiqueta, valor] segun la categoria; se omiten valores vacios
+function numberRows(card) {
+  const n = card.numbers
+  if (!n) return []
+  let rows = []
+
+  if (card.category === 'inmobiliario') {
+    rows = [
+      ['Costo',         money(n.costo)],
+      ['Hipoteca + Rem', money(n.hip_rem)],
+      ['Pago inicial',  money(n.inicial)],
+      ['Ganancia mes',  money(n.ingreso)],
+    ]
+  } else if (card.category === 'acciones') {
+    const div = n.dividendos
+      ? (isNum(n.rendimiento_pct) ? `${n.rendimiento_pct}%` : 'Sí')
+      : 'Sin dividendos'
+    rows = [
+      ['Ticker',     n.ticker],
+      ['Precio',     money(n.precio)],
+      ['Rango',      n.rango],
+      ['Dividendos', div],
+    ]
+  } else if (card.category === 'negocio') {
+    rows = [
+      ['Costo',    money(n.costo)],
+      ['Saldo',    money(n.saldo)],
+      ['Inicial',  money(n.inicial)],
+      ['Ganancia', money(n.ingreso)],
+    ]
+  } else {
+    rows = [
+      ['Pague',    money(n.pague)],
+      ['Pago mes', money(n.pago_mes)],
+      ['Ofrece',   money(n.ofrece)],
+      ['Costo',    n.costo_texto],
+    ]
+  }
+
+  return rows.filter(([, v]) => v !== undefined && v !== null && v !== '')
+}
+
+// Resumen corto de un paso de numbers.efectos (ver card-effects-spec.md)
+const sinPrefijo = (nombre) => String(nombre || '').replace(/^NEGOCIO:\s*/i, '')
+function efectoTexto(paso) {
+  switch (paso.tipo) {
+    case 'bono_recarga':                  return `+${money(paso.monto)}/mes a ${sinPrefijo(paso.negocio)}`
+    case 'multiplicar_flujo_negocio':     return `Flujo de ${sinPrefijo(paso.negocio)} x${paso.factor}`
+    case 'venta_negocio':                 return `Vende ${paso.negocio} por ${money(paso.precio)} (asume el saldo)`
+    case 'venta_propiedad':               return `Vende ${paso.propiedad} por ${money(paso.precio)} menos hipoteca`
+    case 'pago_multiplo_flujo_propiedad': return `Paga ${paso.multiplo}x el flujo mensual de ${paso.alcance === 'todas' ? 'cada propiedad' : 'una propiedad'}`
+    case 'gasto_mensual_pct_salario':     return `Gasto mensual: ${paso.pct}% del salario`
+    case 'devolver_negocios':             return 'Devuelve sus negocios y recupera lo invertido'
+    case 'negocio_exclusivo':             return 'Dedicación exclusiva: no podrá adquirir otros negocios'
+    default:                              return null
+  }
+}
+
+export default function GameCard({ card, onAccept, onReject, acceptDisabled = false, children }) {
   if (!card) return null
 
   const headerColor = TYPE_COLORS[card.type] || '#2a2a2a'
   const footerColor = card.perception ? PERCEPTION_COLORS[card.perception] : '#444'
+  const rows        = numberRows(card)
+  const efectos     = (Array.isArray(card.numbers?.efectos) ? card.numbers.efectos : []).map(efectoTexto).filter(Boolean)
 
   return (
     <div className="flex flex-col rounded-lg overflow-hidden w-full"
@@ -33,84 +108,63 @@ export default function GameCard({ card, onAccept, onReject }) {
       {/* Encabezado — título de la carta */}
       <div className="px-3 py-2 text-center font-body font-bold text-white text-xs leading-tight"
            style={{ background: headerColor, minHeight: '48px', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
-        {card.title.toUpperCase()}
+        {(card.title || '').toUpperCase()}
       </div>
 
-      {/* Cuerpo — texto descriptivo */}
-      <div className="flex-1 px-3 py-2 font-body text-xs text-gray-200 leading-relaxed overflow-y-auto"
-           style={{ fontSize: '11px' }}>
-        {card.body.split('\n').map((line, i) => (
-          <p key={i} className={line.startsWith('¿') ? 'font-semibold mt-1' : 'mt-0.5'}>{line}</p>
-        ))}
-      </div>
+      {/* Cuerpo — texto descriptivo, respeta saltos de línea */}
+      {card.body && (
+        <div className="flex-1 px-3 py-2 font-body text-xs text-gray-200 leading-relaxed whitespace-pre-line"
+             style={{ fontSize: '11px' }}>
+          {card.body}
+        </div>
+      )}
 
-      {/* Números — zona inferior según tipo */}
-      {card.numbers && (
-        <div className="px-3 py-2 font-mono text-xs"
+      {/* Números — según categoría */}
+      {rows.length > 0 && (
+        <div className="px-3 py-2 font-mono text-xs grid grid-cols-2 gap-x-2 text-white"
              style={{ background: footerColor }}>
-
-          {/* Inmobiliario */}
-          {card.numbers.costo && (
-            <div className="grid grid-cols-2 gap-x-2 text-white">
-              <span className="font-bold">COSTO:</span>   <span className="text-right">${card.numbers.costo.toLocaleString()}</span>
-              <span className="font-bold">INICIAL:</span> <span className="text-right">${card.numbers.inicial.toLocaleString()}</span>
-              <span className="font-bold">HIP + R:</span> <span className="text-right">${card.numbers.hip_rem.toLocaleString()}</span>
-              <span className="font-bold">INGRESO:</span> <span className="text-right">${card.numbers.ingreso.toLocaleString()}</span>
-            </div>
-          )}
-
-          {/* Acciones */}
-          {card.numbers.ticker && (
-            <div className="text-white space-y-0.5">
-              <div className="flex justify-between">
-                <span className="font-bold">TICKER: {card.numbers.ticker}</span>
-                <span className="font-bold">PRECIO: ${card.numbers.precio}</span>
-              </div>
-              <div>Sin rendimientos - sin dividendos</div>
-              <div>Rango venta 2 años: {card.numbers.rango}</div>
-            </div>
-          )}
-
-          {/* Impulso */}
-          {card.numbers.pague && (
-            <div className="text-white flex justify-between font-bold">
-              <span>PAGUE:</span>
-              <span>${card.numbers.pague.toLocaleString()}</span>
-            </div>
-          )}
+          {rows.map(([label, value]) => [
+            <span key={`${label}-l`} className="font-bold uppercase">{label}:</span>,
+            <span key={`${label}-v`} className="text-right">{value}</span>,
+          ])}
         </div>
       )}
 
-      {/* Reglas de destino */}
-      {card.rules && (
-        <div className="px-3 py-2 font-body text-xs text-gray-300 space-y-1"
-             style={{ background: '#1a2a3a', fontSize: '10px' }}>
-          <p><span className="font-bold text-green-400">Si acierta:</span> {card.rules.si_acierta}</p>
-          <p><span className="font-bold text-red-400">Si falla:</span> {card.rules.si_falla}</p>
-        </div>
+      {/* Efectos especificos — resumen de numbers.efectos */}
+      {efectos.length > 0 && (
+        <ul className="px-3 py-2 font-mono text-xs text-white space-y-0.5" style={{ background: '#22323f' }}>
+          {efectos.map((texto, i) => <li key={i}>• {texto}</li>)}
+        </ul>
       )}
 
-      {/* Etiqueta inferior — categoría */}
+      {/* Etiqueta inferior — tipo y nivel */}
       <div className="px-3 py-1.5 text-center font-mono text-xs font-bold text-white tracking-widest uppercase"
            style={{ background: '#1a2a3a' }}>
-        {card.category || card.type}
+        {TYPE_LABELS[card.type] || card.type}
+        {card.perception ? ` · Nivel ${card.perception}` : ''}
       </div>
 
-      {/* Botones de acción */}
-      {(onAccept || onReject) && (
-        <div className="flex gap-2 px-3 py-2" style={{ background: '#111' }}>
-          {onReject && (
-            <button onClick={onReject}
-                    className="flex-1 py-1 text-xs font-body text-gray-400 border border-gray-600 rounded-sm hover:border-red-500 hover:text-red-400 transition-colors">
-              Pasar
-            </button>
-          )}
-          {onAccept && (
-            <button onClick={onAccept}
-                    className="flex-1 py-1 text-xs font-body font-semibold text-white rounded-sm transition-colors"
-                    style={{ background: '#C41230' }}>
-              Tomar
-            </button>
+      {/* Contenido extra + botones de acción */}
+      {(children || onAccept || onReject) && (
+        <div className="px-3 py-2 space-y-2" style={{ background: '#111' }}>
+          {children}
+          {(onAccept || onReject) && (
+            <div className="flex gap-2">
+              {onReject && (
+                <button onClick={onReject}
+                        className="flex-1 py-1 text-xs font-body text-gray-400 border border-gray-600 rounded-sm hover:border-red-500 hover:text-red-400 transition-colors">
+                  Pasar
+                </button>
+              )}
+              {onAccept && (
+                <button onClick={onAccept}
+                        disabled={acceptDisabled}
+                        className="flex-1 py-1 text-xs font-body font-semibold text-white rounded-sm transition-colors disabled:opacity-40 disabled:cursor-not-allowed"
+                        style={{ background: '#C41230' }}>
+                  Tomar
+                </button>
+              )}
+            </div>
           )}
         </div>
       )}

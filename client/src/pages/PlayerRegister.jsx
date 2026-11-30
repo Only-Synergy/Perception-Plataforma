@@ -32,8 +32,9 @@ export default function PlayerRegister() {
       setError('Las contrasenas no coinciden')
       return
     }
-    if (form.password.length < 6) {
-      setError('La contrasena debe tener al menos 6 caracteres')
+    // Mismo criterio que PASSWORD_RULE en server/src/controllers/playerController.js
+    if (!/^(?=.*[A-Z])(?=.*\d)(?=.*[^A-Za-z0-9]).{6,}$/.test(form.password)) {
+      setError('La contrasena debe tener al menos 6 caracteres, 1 mayuscula, 1 numero y 1 simbolo')
       return
     }
 
@@ -113,7 +114,7 @@ export default function PlayerRegister() {
                   name="password"
                   value={form.password}
                   onChange={handleChange}
-                  placeholder="Minimo 6 caracteres"
+                  placeholder="Min. 6, 1 mayuscula, 1 numero, 1 simbolo"
                   className="w-full bg-synergy-dark border border-synergy-border rounded-sm px-4 py-3 font-body text-sm text-white placeholder:text-synergy-border focus:outline-none focus:border-synergy-red/60 transition-colors pr-12"
                 />
                 <button

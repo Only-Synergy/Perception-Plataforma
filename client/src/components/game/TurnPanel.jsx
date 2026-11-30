@@ -3,9 +3,14 @@
  * Panel derecho del tablero de juego.
  * Jugador: muestra turno actual, dados, countdown de 20s y boton de lanzar.
  * Moderador: muestra jugadores conectados, boton de pausa y log de actividad.
+ * Dados de movimiento: `lastRoll.dice` (2 si el jugador tiene Libertad
+ * Financiera, `lastRoll.libertad`); en Recarga muestra ademas los dados extra
+ * y el delta en dinero (rechargeDelta, ±N×100).
+ * Banner de Destino para el color con turno y el color del jugador
+ * (destino: { [color]: { mode: 'double'|'blocked', turns } }).
  */
 
-import { useState, useEffect, useRef } from 'react'
+import { useState, useEffect } from 'react'
 
 const DICE_FACES = { 1: '⚀', 2: '⚁', 3: '⚂', 4: '⚃', 5: '⚄', 6: '⚅' }
 
@@ -82,39 +87,54 @@ function CountdownBar({ deadline, gamePaused }) {
   )
 }
 
+// Aviso del efecto de Destino activo para un color
+function DestinoBanner({ color, entry }) {
+  const isDouble = entry.mode === 'double'
+  return (
+    <div className={`flex items-center gap-2 rounded-sm border px-3 py-1.5 ${
+      isDouble ? 'bg-green-900/20 border-green-700/40' : 'bg-red-900/20 border-red-700/40'
+    }`}>
+      <div className="w-2 h-2 rounded-full flex-shrink-0"
+        style={{ background: COLOR_HEX[color] || '#9CA3AF' }} />
+      <span className={`font-mono text-xs ${isDouble ? 'text-green-400' : 'text-red-400'}`}>
+        {isDouble
+          ? `Destino: 2 cartas por ${entry.turns} turnos`
+          : `Destino: bloqueado ${entry.turns} turnos`}
+      </span>
+    </div>
+  )
+}
+
 export default function TurnPanel({
   players, myPlayer, isModerator,
   currentTurnColor, deadline, gamePaused,
-  lastRoll, log,
+  lastRoll, destino, log,
   onRoll, onPause,
 }) {
-  const [diceValues, setDiceValues] = useState([])
-  const [rolling, setRolling]       = useState(false)
-  const prevRollId = useRef(null)
+  // Tirada pendiente: { from: lastRoll al pulsar, face: cara de animacion }.
+  // Sigue "lanzando" mientras no llegue un lastRoll nuevo del servidor.
+  const [pendingRoll, setPendingRoll] = useState(null)
+  const rolling = !!pendingRoll && pendingRoll.from === lastRoll
 
   const isMyTurn = !isModerator && myPlayer?.color === currentTurnColor && !gamePaused
 
-  // Actualizar dados cuando llega el resultado del servidor
-  useEffect(() => {
-    if (!lastRoll) return
-    const rollId = `${lastRoll.sessionPlayerId}-${lastRoll.diceResult}-${lastRoll.newPosition}`
-    if (rollId === prevRollId.current) return
-    prevRollId.current = rollId
+  // Colores con banner de Destino: el del turno y el propio (sin repetir)
+  const destinoColors = [...new Set([currentTurnColor, myPlayer?.color])]
+    .filter(c => c && destino?.[c])
 
-    setRolling(false)
-    // Mostrar dado de movimiento (+ dados de recarga si aplica)
-    const faces = [lastRoll.diceResult]
-    if (lastRoll.rechargeDice?.values) {
-      faces.push(...lastRoll.rechargeDice.values)
-    }
-    setDiceValues(faces)
-  }, [lastRoll])
+  const rechargeDelta = lastRoll?.rechargeDice && typeof lastRoll.rechargeDelta === 'number'
+    ? lastRoll.rechargeDelta
+    : null
+
+  // Dados de movimiento (1, o 2 con Libertad Financiera) y dados de Recarga si aplica
+  const moveDice     = lastRoll ? (lastRoll.dice?.length ? lastRoll.dice : [lastRoll.diceResult]) : []
+  const rechargeDice = lastRoll?.rechargeDice?.values || []
+  const diceValues   = rolling ? [pendingRoll.face] : [...moveDice, ...rechargeDice]
 
   const handleRoll = () => {
     if (rolling || !isMyTurn) return
-    setRolling(true)
     // Animacion local mientras espera respuesta del servidor
-    setDiceValues([Math.ceil(Math.random() * 6)])
+    setPendingRoll({ from: lastRoll, face: Math.ceil(Math.random() * 6) })
     onRoll()
   }
 
@@ -140,6 +160,11 @@ export default function TurnPanel({
         ) : (
           <p className="font-mono text-xs text-synergy-muted">Iniciando...</p>
         )}
+        {destinoColors.length > 0 && (
+          <div className="mt-2 space-y-1">
+            {destinoColors.map(c => <DestinoBanner key={c} color={c} entry={destino[c]} />)}
+          </div>
+        )}
       </section>
 
       {/* Countdown */}
@@ -157,14 +182,27 @@ export default function TurnPanel({
         {diceValues.length > 0 && !rolling && (
           <div className="mt-2 text-center">
             <span className="font-mono text-xl font-bold text-white">
-              {diceValues[0]}
+              {lastRoll.diceResult}
             </span>
-            {diceValues.length > 1 && (
+            {moveDice.length > 1 && (
+              <span className="ml-2 font-mono text-xs text-synergy-muted">({moveDice.join(' + ')})</span>
+            )}
+            {lastRoll.libertad && (
+              <p className="mt-1 font-mono text-xs text-green-400 tracking-widest uppercase">
+                Libertad financiera: 2 dados
+              </p>
+            )}
+            {rechargeDice.length > 0 && (
               <div className="mt-1">
                 <span className="font-mono text-xs text-synergy-muted tracking-widest uppercase">Recarga: </span>
                 <span className="font-mono text-xs text-white">
-                  {diceValues.slice(1).join(' + ')} = {diceValues.slice(1).reduce((a, b) => a + b, 0)}
+                  {rechargeDice.join(' + ')} = {rechargeDice.reduce((a, b) => a + b, 0)}
                 </span>
+                {rechargeDelta !== null && (
+                  <span className={`ml-1 font-mono text-xs font-bold ${rechargeDelta >= 0 ? 'text-green-400' : 'text-red-400'}`}>
+                    {rechargeDelta >= 0 ? '+' : '-'}${Math.abs(rechargeDelta).toLocaleString('es-CO')}
+                  </span>
+                )}
               </div>
             )}
             {lastRoll?.casilla && (

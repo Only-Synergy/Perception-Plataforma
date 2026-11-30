@@ -5,6 +5,8 @@
  *   - Moderador: codigo copiable, lista de jugadores en tiempo real, ciclo economico, boton iniciar
  *   - Jugador: su ficha asignada, lista de espera, indicador de estado
  * Se comunica via Socket.io — cada sesion es una room separada identificada por el codigo.
+ * Si la sesion ya termino, el servidor responde `session:finished` al lobby:join:
+ * se muestra el aviso y se regresa a /moderator o /player.
  */
 
 import { useState, useEffect } from 'react'
@@ -41,6 +43,7 @@ export default function Lobby() {
   const [error, setError] = useState('')
   const [copied, setCopied] = useState(false)
   const [starting, setStarting] = useState(false)
+  const [finished, setFinished] = useState(false)
 
   // Redirigir si no hay sesion activa
   useEffect(() => {
@@ -87,6 +90,8 @@ export default function Lobby() {
       setStarting(false)
     })
 
+    socket.on('session:finished', () => setFinished(true))
+
     // Re-unirse a la room al reconectar para restaurar el estado
     socket.on('connect', () => socket.emit('lobby:join', { code }))
 
@@ -100,9 +105,17 @@ export default function Lobby() {
       socket.off('session:started')
       socket.off('cycle:updated')
       socket.off('session:error')
+      socket.off('session:finished')
       socket.off('connect')
     }
   }, [socket, code, navigate])
+
+  // Partida terminada: aviso breve y regreso al panel segun el rol
+  useEffect(() => {
+    if (!finished) return
+    const timer = setTimeout(() => navigate(user?.role === 'moderator' ? '/moderator' : '/player'), 2500)
+    return () => clearTimeout(timer)
+  }, [finished, navigate, user])
 
   const handleCopy = () => {
     navigator.clipboard.writeText(code)
@@ -292,6 +305,13 @@ export default function Lobby() {
             <p className="font-body text-sm text-synergy-muted">
               Esperando al moderador para iniciar...
             </p>
+          </div>
+        )}
+
+        {/* Partida finalizada — se redirige en unos segundos */}
+        {finished && (
+          <div className="bg-synergy-card border border-synergy-red/40 rounded-sm px-4 py-3 mt-4 text-center">
+            <p className="font-body text-sm text-white">La partida ha finalizado</p>
           </div>
         )}
 

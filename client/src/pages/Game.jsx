@@ -3,16 +3,23 @@
  * Tablero de juego en tiempo real.
  * Layout: FinancialPanel (izq) | tablero SVG (centro) | TurnPanel (der)
  * Solo accesible cuando la sesion esta activa.
+ *
+ * Las cartas las elige y gestiona el servidor: `game:card:state` es la unica
+ * fuente de verdad ({ ownerColor, cards[] }). La ficha es compartida por color,
+ * asi que `game:rolled` mueve a todos los jugadores de ese color. El estado de
+ * Destino (2 cartas / bloqueado por N turnos) llega en `game:turn:start` y
+ * `game:destino:state`.
+ * El moderador puede finalizar la partida (`session:finish`); al llegar
+ * `session:finished` todos ven un aviso breve y vuelven a /moderator o /player.
  */
 
-import { useState, useEffect, useRef } from 'react'
+import { useState, useEffect } from 'react'
 import { useParams, useNavigate } from 'react-router-dom'
 import { useAuth } from '../context/AuthContext'
 import { useSocket } from '../hooks/useSocket'
 import GameBoard from '../components/game/GameBoard'
 import FinancialPanel from '../components/game/FinancialPanel'
 import TurnPanel from '../components/game/TurnPanel'
-import { pickCard, CARD_CASILLAS } from '../data/cards'
 
 export default function Game() {
   const { code } = useParams()
@@ -32,17 +39,14 @@ export default function Game() {
   const [log, setLog]                           = useState([])
   const [perceptionLevel, setPerceptionLevel]   = useState(1)
 
-  // Carta activa compartida por todo el lobby
-  const [activeCard,  setActiveCard]  = useState(null)
-  const [cardOwner,   setCardOwner]   = useState(null)   // sessionPlayerId que cayo en la casilla
-  const [cardState,   setCardState]   = useState(null)   // 'owned' | 'passed'
-  const [cardAlert,   setCardAlert]   = useState(null)   // mensaje de fondos insuficientes (la carta sigue activa)
-
-  // Ref para acceder a players desde dentro de callbacks de socket sin re-registrar listeners
-  const playersRef = useRef([])
-
-  // Mantener ref sincronizado para acceso estable en callbacks de socket
-  useEffect(() => { playersRef.current = players }, [players])
+  // Cartas activas — tal cual las emite el servidor en game:card:state
+  const [cardSet,   setCardSet]   = useState({ ownerColor: null, cards: [] })
+  // Aviso del servidor sobre una carta (fondos insuficientes o efecto aplicado):
+  // { id, text } — se cierra solo a los 6 s o con la X, aunque ya no queden cartas
+  const [cardAlert, setCardAlert] = useState(null)
+  // Destino por color: { [color]: { mode: 'double'|'blocked', turns } }
+  const [destino,   setDestino]   = useState({})
+  const [finished,  setFinished]  = useState(false)
 
   useEffect(() => {
     if (!user || !token) navigate('/login')
@@ -69,41 +73,33 @@ export default function Game() {
       setPlayers(prev => prev.filter(p => p.id !== id))
     })
 
-    socket.on('game:turn:start', ({ color, deadline: dl, paused }) => {
+    socket.on('game:turn:start', ({ color, deadline: dl, paused, destino: d }) => {
       setCurrentTurnColor(color)
       setDeadline(dl)
       if (paused !== undefined) setGamePaused(paused)
+      if (d) setDestino(d)
     })
 
+    socket.on('game:destino:state', ({ destino: d }) => setDestino(d || {}))
+
+    // La ficha es por color: se mueve a todos los jugadores de ese color
     socket.on('game:rolled', (data) => {
       setLastRoll(data)
       setPlayers(prev => prev.map(p =>
-        p.id === data.sessionPlayerId ? { ...p, position: data.newPosition } : p
+        p.color === data.color ? { ...p, position: data.newPosition } : p
       ))
-      if (user.role === 'player' && user.sessionPlayerId === data.sessionPlayerId) {
-        setMyPlayer(prev => prev ? { ...prev, position: data.newPosition } : prev)
-      }
+      setMyPlayer(prev => prev && prev.color === data.color ? { ...prev, position: data.newPosition } : prev)
       setLog(prev => [{
         id:    Date.now(),
         text:  `${data.name} lanzó ${data.diceResult}`,
         sub:   data.jumped ? `Salto → pos ${data.newPosition}` : `→ ${data.casilla}`,
         color: data.color,
       }, ...prev].slice(0, 8))
+    })
 
-      // Mostrar carta si la casilla lo requiere
-      setCardAlert(null)
-      if (CARD_CASILLAS.has(data.casilla)) {
-        const rollingPlayer = playersRef.current.find(p => p.id === data.sessionPlayerId)
-        const pLevel = rollingPlayer?.perceptionLevel || 1
-        const card = pickCard(data.casilla, pLevel, data.diceResult)
-        setActiveCard(card)
-        setCardOwner(data.sessionPlayerId)
-        setCardState('owned')
-      } else {
-        setActiveCard(null)
-        setCardOwner(null)
-        setCardState(null)
-      }
+    // Estado completo de las cartas — reemplaza lo que hubiera
+    socket.on('game:card:state', ({ ownerColor, cards }) => {
+      setCardSet({ ownerColor: ownerColor ?? null, cards: cards || [] })
     })
 
     socket.on('game:turn:skipped', ({ color }) => {
@@ -115,29 +111,25 @@ export default function Game() {
     })
 
     socket.on('game:paused',   ({ paused })  => setGamePaused(paused))
-    socket.on('game:error',    ({ message }) => setError(message))
+    // Errores de juego no son fatales (ej. otro jugador del mismo color ya tiro):
+    // se anotan en la actividad en vez de reemplazar la pantalla
+    socket.on('game:error', ({ message }) => {
+      setLog(prev => [{ id: Date.now(), text: message, color: null }, ...prev].slice(0, 8))
+    })
     socket.on('session:error', ({ message }) => setError(message))
     socket.on('connect', () => socket.emit('lobby:join', { code }))
 
-    socket.on('game:card:passed',  ({ sessionPlayerId: sp }) => {
-      setCardOwner(sp)
-      setCardState('passed')
-      setCardAlert(null)
-    })
-    socket.on('game:card:claimed',   () => {
-      setActiveCard(null); setCardOwner(null); setCardState(null); setCardAlert(null)
-    })
-    socket.on('game:card:dismissed', () => {
-      setActiveCard(null); setCardOwner(null); setCardState(null); setCardAlert(null)
-    })
-    // El servidor rechazo la compra por fondos insuficientes — la carta sigue activa
-    socket.on('game:card:funds_error', ({ message }) => setCardAlert(message))
+    // Fondos insuficientes (la carta sigue activa) o aviso informativo de una carta ya aplicada
+    socket.on('game:card:funds_error', ({ message }) => setCardAlert({ id: Date.now(), text: message }))
 
-    socket.on('financial:totals', ({ sessionPlayerId, total_rent_income, total_expenses, ahorro }) => {
+    socket.on('financial:totals', ({ sessionPlayerId, total_rent_income, total_expenses, ahorro, libertad }) => {
       setPlayers(prev => prev.map(p =>
-        p.id === sessionPlayerId ? { ...p, total_rent_income, total_expenses, ahorro } : p
+        p.id === sessionPlayerId ? { ...p, total_rent_income, total_expenses, ahorro, libertad } : p
       ))
     })
+
+    // Partida finalizada por el moderador (o ya terminada al hacer lobby:join)
+    socket.on('session:finished', () => setFinished(true))
 
     socket.on('game:perception:updated', ({ sessionPlayerId, level }) => {
       setPlayers(prev => prev.map(p =>
@@ -155,44 +147,70 @@ export default function Game() {
       socket.off('player:left')
       socket.off('game:turn:start')
       socket.off('game:rolled')
+      socket.off('game:destino:state')
+      socket.off('game:card:state')
       socket.off('game:turn:skipped')
       socket.off('game:paused')
       socket.off('game:error')
       socket.off('session:error')
       socket.off('connect')
-      socket.off('game:card:passed')
-      socket.off('game:card:claimed')
-      socket.off('game:card:dismissed')
       socket.off('game:card:funds_error')
       socket.off('financial:totals')
       socket.off('game:perception:updated')
+      socket.off('session:finished')
     }
   }, [socket, code, user])
 
+  // Aviso de carta con autocierre; un aviso nuevo (otro id) reinicia el temporizador
+  useEffect(() => {
+    if (!cardAlert) return
+    const timer = setTimeout(() => setCardAlert(null), 6000)
+    return () => clearTimeout(timer)
+  }, [cardAlert])
+
+  // Partida terminada: aviso breve y regreso al panel segun el rol
+  useEffect(() => {
+    if (!finished) return
+    const timer = setTimeout(() => navigate(user?.role === 'moderator' ? '/moderator' : '/player'), 2500)
+    return () => clearTimeout(timer)
+  }, [finished, navigate, user])
+
   const handleRoll  = () => socket?.emit('game:roll')
   const handlePause = () => socket?.emit('game:pause')
+
+  const handleFinish = () => {
+    if (!window.confirm('¿Finalizar la partida para todos los jugadores? Esta acción no se puede deshacer.')) return
+    socket?.emit('session:finish')
+  }
 
   const handlePerceptionChange = (level) => {
     setPerceptionLevel(level)
     socket?.emit('game:perception:set', { level })
   }
 
-  // El jugador toma la carta — el servidor aplica los efectos financieros y descarta.
-  // La carta se limpia solo cuando llega game:card:dismissed (o game:card:funds_error
-  // si no hay fondos — en ese caso la carta sigue activa para poder pasarla).
-  const handleCardAccept  = () => {
-    if (!activeCard) return
-    socket?.emit('game:card:accept', { card: activeCard })
+  // Todas las acciones de carta van por uid; el servidor usa su propia copia de la
+  // carta y responde con game:card:state (o game:card:funds_error si no alcanza el Ahorro).
+  // Moderador valida la respuesta de una carta con pregunta
+  const handleCardAnswer  = (uid, correct) => socket?.emit('game:card:answer', { uid, correct })
+  // Jugador del color toma la carta. opts: { cantidad, operacion, ticker } en acciones,
+  // { operacion: 'vender', propiedadIdx, precioVenta } al vender una propiedad (DEMANDA)
+  const handleCardAccept  = (uid, opts = {}) => {
+    setCardAlert(null)
+    socket?.emit('game:card:accept', { uid, ...opts })
   }
-  // El jugador cede la carta — queda disponible para otros
-  const handleCardPass    = () => socket?.emit('game:card:pass')
-  // Otro jugador reclama la carta cedida — el servidor aplica efectos + cuota
-  const handleCardClaim   = () => {
-    if (!activeCard) return
-    socket?.emit('game:card:claim', { card: activeCard })
+  // Jugador del color pasa la carta
+  const handleCardPass    = (uid) => {
+    setCardAlert(null)
+    socket?.emit('game:card:pass', { uid })
   }
-  // Moderador descarta la carta manualmente (sin efectos)
-  const handleCardDismiss = () => socket?.emit('game:card:dismiss')
+  // Jugador de otro color reclama una carta cedida — el servidor cobra la cuota
+  // (mismas opts que handleCardAccept)
+  const handleCardClaim   = (uid, opts = {}) => {
+    setCardAlert(null)
+    socket?.emit('game:card:claim', { uid, ...opts })
+  }
+  // Moderador descarta una carta (o todas si no hay uid), sin efectos
+  const handleCardDismiss = (uid) => socket?.emit('game:card:dismiss', uid ? { uid } : {})
 
   if (error) {
     return (
@@ -212,6 +230,16 @@ export default function Game() {
 
   return (
     <div className="h-screen bg-synergy-black flex flex-col overflow-hidden">
+
+      {/* Aviso de partida finalizada — redirige en unos segundos */}
+      {finished && (
+        <div className="fixed inset-0 z-50 bg-synergy-black/80 flex items-center justify-center">
+          <div className="bg-synergy-card border border-synergy-red/40 rounded-sm px-8 py-6 text-center">
+            <p className="font-display text-xl text-white mb-1">La partida ha finalizado</p>
+            <p className="font-mono text-xs text-synergy-muted tracking-widest uppercase">Regresando...</p>
+          </div>
+        </div>
+      )}
 
       {/* Barra superior */}
       <header className="flex-shrink-0 h-12 bg-synergy-card border-b border-synergy-border flex items-center justify-between px-6">
@@ -250,6 +278,18 @@ export default function Game() {
           <span className="font-body text-xs text-synergy-muted">
             {user?.role === 'moderator' ? user.name : myPlayer?.name || user?.username}
           </span>
+          {user?.role === 'moderator' && (
+            <button
+              onClick={handleFinish}
+              disabled={!connected || finished}
+              className="flex items-center gap-1.5 px-3 py-1.5 rounded-sm border border-synergy-border text-synergy-muted hover:border-red-700/50 hover:text-red-400 transition-all duration-200 disabled:opacity-40 disabled:cursor-not-allowed"
+            >
+              <svg className="w-3.5 h-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
+                <path strokeLinecap="round" strokeLinejoin="round" d="M5.25 7.5A2.25 2.25 0 017.5 5.25h9a2.25 2.25 0 012.25 2.25v9a2.25 2.25 0 01-2.25 2.25h-9a2.25 2.25 0 01-2.25-2.25v-9z" />
+              </svg>
+              <span className="font-mono text-xs tracking-widest uppercase">Finalizar partida</span>
+            </button>
+          )}
           <button
             onClick={() => navigate(user?.role === 'moderator' ? '/moderator' : '/player')}
             className="flex items-center gap-1.5 px-3 py-1.5 rounded-sm border border-synergy-border text-synergy-muted hover:border-synergy-red/40 hover:text-synergy-nav-active transition-all duration-200 group"
@@ -273,11 +313,12 @@ export default function Game() {
             perceptionLevel={perceptionLevel}
             onPerceptionChange={handlePerceptionChange}
             sessionPlayerId={user?.sessionPlayerId}
-            token={token}
-            activeCard={activeCard}
-            cardOwner={cardOwner}
-            cardState={cardState}
-            cardAlert={cardAlert}
+            myColor={myPlayer?.color}
+            libertad={!!players.find(p => p.id === user?.sessionPlayerId)?.libertad}
+            cardSet={cardSet}
+            cardAlert={cardAlert?.text}
+            onCardAlertClose={() => setCardAlert(null)}
+            onCardAnswer={handleCardAnswer}
             onCardAccept={handleCardAccept}
             onCardPass={handleCardPass}
             onCardClaim={handleCardClaim}
@@ -288,10 +329,8 @@ export default function Game() {
         {/* Tablero central */}
         <main className="flex-1 flex items-center justify-center bg-synergy-black p-4 min-w-0">
           <GameBoard
-            session={session}
             players={players}
             myPlayer={myPlayer}
-            isModerator={user?.role === 'moderator'}
             activeTurnColor={currentTurnColor}
           />
         </main>
@@ -306,6 +345,7 @@ export default function Game() {
             deadline={deadline}
             gamePaused={gamePaused}
             lastRoll={lastRoll}
+            destino={destino}
             log={log}
             onRoll={handleRoll}
             onPause={handlePause}

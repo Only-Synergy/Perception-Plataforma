@@ -35,3 +35,7 @@ CLAUDE.md
 *.xlsx
 *.xlsm
 ~$*
+
+# Contenido de cartas (fuente) y docs de contexto para Claude Code — locales, no se comparten
+*.Rmd
+docs/context/

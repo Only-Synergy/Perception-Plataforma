@@ -28,6 +28,9 @@ export const useSocket = () => {
     newSocket.on('disconnect', () => setConnected(false))
     newSocket.on('connect_error', (err) => setConnectError(err.message || 'No se pudo conectar al servidor'))
 
+    // La instancia del socket es un sistema externo creado en este efecto; se
+    // expone como estado para que el componente re-renderice con ella
+    // eslint-disable-next-line react-hooks/set-state-in-effect
     setSocket(newSocket)
 
     return () => {

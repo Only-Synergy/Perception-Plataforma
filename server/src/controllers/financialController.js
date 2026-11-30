@@ -18,7 +18,7 @@ const ALLOWED_FIELDS = new Set([
   'pasivos_buena', 'pasivos_mala',
   'emprendimientos', 'servicios_profesionales',
   'bienes_raices', 'negocios_percepcion_1',
-  'flujo_caja',
+  'flujo_caja', 'gastos_recurrentes',
 ])
 // prestamo_estudiantil, prestamos_bancarios_activos, deudas_terceros_activos y
 // autoempleo_emp1/emp2/sp1/sp2 dejaron de ser campos editables — ahora se

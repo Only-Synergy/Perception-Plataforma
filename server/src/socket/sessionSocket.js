@@ -4,12 +4,14 @@
  * Autenticacion via JWT en el handshake — conexiones sin token valido son rechazadas.
  * Cada sesion tiene su propia room identificada por el codigo de sesion.
  *
- * Tracking de conexiones activas: Map { sessionCode -> Map { sessionPlayerId -> socketId } }
+ * Tracking de conexiones activas: presence.js (compartido con gameSocket.js)
  *
  * Eventos entrantes:
- *   lobby:join     — unirse a la room (lobby o tablero)
+ *   lobby:join     — unirse a la room (lobby o tablero); reconstruye el estado de
+ *                    juego si la sesion esta activa y el servidor se reinicio
  *   lobby:leave    — salir voluntariamente
  *   session:start  — moderador inicia la partida
+ *   session:finish — moderador dueno finaliza la partida (status 'finished')
  *   cycle:set      — moderador cambia el ciclo (solo en espera)
  *
  * Eventos salientes:
@@ -17,44 +19,29 @@
  *   player:joined   — nuevo jugador
  *   player:left     — jugador desconectado
  *   session:started — partida iniciada
+ *   session:finished { code } — partida finalizada (a la room, o al socket que
+ *                     hace lobby:join a una sesion ya finalizada)
  *   cycle:updated   — ciclo actualizado
  *   game:turn:start — turno actual al reconectar a una sesion activa
+ *                     { color, deadline, paused, destino }
+ *   game:card:state — cartas en juego al reconectar ({ ownerColor, cards }, ver gameSocket.js)
  *   session:error   — error de sesion
  */
 
 import jwt from 'jsonwebtoken'
 import pool from '../config/db.js'
-import { gameStates, getCurrentColor, startGame, computeAhorro } from './gameSocket.js'
+import {
+  gameStates, getCurrentColor, startGame, endGame, cardStatePayload,
+  financialSummary, reevaluateCards,
+} from './gameSocket.js'
+import { addActivePlayer, removeActivePlayer, isPlayerOnline } from './presence.js'
 
-// sessionCode -> Map<sessionPlayerId, socketId>
-const activePlayers = new Map()
-
-function addActivePlayer(code, sessionPlayerId, socketId) {
-  if (!activePlayers.has(code)) activePlayers.set(code, new Map())
-  activePlayers.get(code).set(sessionPlayerId, socketId)
-}
-
-function removeActivePlayer(code, sessionPlayerId) {
-  activePlayers.get(code)?.delete(sessionPlayerId)
-}
-
-function isPlayerOnline(code, sessionPlayerId) {
-  return activePlayers.get(code)?.has(sessionPlayerId) ?? false
-}
-
-// Query de jugadores con estado financiero (para sesiones activas)
-// flujo_caja se trae solo para calcular "ahorro" en JS (computeAhorro) — se
-// descarta antes de mandarlo al cliente, ver mapeo de "players" mas abajo.
+// Query de jugadores con estado financiero (para sesiones activas).
+// La fila completa de financial_statements viaja como jsonb (to_jsonb evita que
+// fs.id pise sp.id) y los totales se calculan en JS con financialSummary
+// (formulas exactas de la hoja); "fs" se descarta antes de mandarlo al cliente.
 const PLAYERS_WITH_FINANCIALS = `
-  SELECT sp.id, sp.name, sp.color, sp.position, fs.flujo_caja,
-         (COALESCE(fs.real_estate_income, 0) + COALESCE(fs.business_income, 0) +
-          COALESCE(fs.professional_income, 0) + COALESCE(fs.dividend_income, 0))
-                                              AS total_rent_income,
-         (COALESCE(fs.salary_tax, 0) + COALESCE(fs.rent, 0) +
-          COALESCE(fs.food, 0) + COALESCE(fs.transport, 0) +
-          COALESCE(fs.clothing, 0) + COALESCE(fs.mortgage, 0) +
-          COALESCE(fs.credit_cards, 0) + COALESCE(fs.car_payment, 0) +
-          COALESCE(fs.personal_loan, 0))      AS total_expenses
+  SELECT sp.id, sp.name, sp.color, sp.position, to_jsonb(fs) AS fs
   FROM session_players sp
   LEFT JOIN financial_statements fs ON fs.session_player_id = sp.id
   WHERE sp.session_id = $1
@@ -101,6 +88,25 @@ export const registerSessionSocket = (io) => {
         }
 
         const session = sessionResult.rows[0]
+
+        // Partida terminada: solo se avisa, sin unirlo a la room ni a los turnos
+        if (session.status === 'finished') {
+          socket.emit('session:finished', { code: upperCode })
+          return
+        }
+
+        // Recuperacion tras reinicio del servidor: sesion activa sin estado en memoria.
+        // Las posiciones siguen en DB; turno (vuelve al primer color), cartas,
+        // destino y niveles de percepcion se reinician.
+        if (session.status === 'active' && !gameStates.has(upperCode)) {
+          const colorsResult = await pool.query(
+            `SELECT DISTINCT color FROM session_players WHERE session_id = $1`,
+            [session.id]
+          )
+          // Re-chequeo: otro lobby:join pudo reconstruirlo durante el await
+          if (!gameStates.has(upperCode)) startGame(io, upperCode, colorsResult.rows.map(r => r.color))
+        }
+
         socket.join(upperCode)
 
         const { user } = socket.data
@@ -144,11 +150,12 @@ export const registerSessionSocket = (io) => {
           [session.id]
         )
 
+        // Con sesion activa: total_rent_income, total_expenses, ahorro y libertad
         const players = playersResult.rows.map(p => {
-          const { flujo_caja, ...rest } = p
+          const { fs, ...rest } = p
           return {
             ...rest,
-            ahorro: flujo_caja !== undefined ? computeAhorro(flujo_caja) : undefined,
+            ...(session.status === 'active' ? financialSummary(fs) : {}),
             online: isPlayerOnline(upperCode, p.id),
           }
         })
@@ -166,12 +173,15 @@ export const registerSessionSocket = (io) => {
 
         // Si la sesion esta activa, enviar estado del turno actual para reconexion
         const gameState = gameStates.get(upperCode)
+        // (incluye el mapa de destino por color y el estado de las cartas)
         if (gameState && session.status === 'active') {
           socket.emit('game:turn:start', {
             color:    getCurrentColor(gameState),
             deadline: gameState.status === 'active' ? gameState.deadline : null,
             paused:   gameState.status === 'paused',
+            destino:  gameState.destino ?? {},
           })
+          socket.emit('game:card:state', cardStatePayload(gameState))
         }
 
       } catch (err) {
@@ -219,6 +229,41 @@ export const registerSessionSocket = (io) => {
       }
     })
 
+    // Moderador dueno de la sesion la finaliza: estado 'finished' en DB, se borra
+    // el estado en memoria (timer incluido) y se avisa a toda la room.
+    socket.on('session:finish', async () => {
+      const { user, code } = socket.data
+
+      if (!user || user.role !== 'moderator') {
+        socket.emit('session:error', { message: 'Sin permisos para finalizar la sesion' })
+        return
+      }
+      if (!code) {
+        socket.emit('session:error', { message: 'No estas en ninguna sesion' })
+        return
+      }
+
+      try {
+        const result = await pool.query(
+          `UPDATE game_sessions SET status = 'finished', updated_at = NOW()
+           WHERE code = $1 AND moderator_id = $2 AND status IN ('active', 'waiting')
+           RETURNING id`,
+          [code, user.id]
+        )
+
+        if (result.rows.length === 0) {
+          socket.emit('session:error', { message: 'La sesion no existe, no es tuya o ya finalizo' })
+          return
+        }
+
+        endGame(code)
+        io.to(code).emit('session:finished', { code })
+      } catch (err) {
+        console.error('Error en session:finish:', err)
+        socket.emit('session:error', { message: 'Error al finalizar la sesion' })
+      }
+    })
+
     socket.on('cycle:set', async ({ cycle }) => {
       const { user, code } = socket.data
 
@@ -243,19 +288,21 @@ export const registerSessionSocket = (io) => {
       if (!code || !user) return
 
       socket.leave(code)
-
-      if (user.role === 'player' && sessionPlayerId) {
-        removeActivePlayer(code, sessionPlayerId)
-        socket.to(code).emit('player:left', { id: sessionPlayerId, name: playerName })
-      }
+      playerGone(code, user, sessionPlayerId, playerName)
     })
 
     socket.on('disconnect', () => {
       const { code, user, sessionPlayerId, playerName } = socket.data
-      if (code && user && user.role === 'player' && sessionPlayerId) {
-        removeActivePlayer(code, sessionPlayerId)
-        socket.to(code).emit('player:left', { id: sessionPlayerId, name: playerName })
-      }
+      if (code && user) playerGone(code, user, sessionPlayerId, playerName)
     })
+
+    // Jugador sale o se desconecta: offline (solo si era su socket registrado),
+    // aviso al lobby y re-evaluacion de cartas que ya no esperan a nadie online.
+    function playerGone(code, user, sessionPlayerId, playerName) {
+      if (user.role !== 'player' || !sessionPlayerId) return
+      if (!removeActivePlayer(code, sessionPlayerId, socket.id)) return
+      socket.to(code).emit('player:left', { id: sessionPlayerId, name: playerName })
+      reevaluateCards(io, code)
+    }
   })
 }

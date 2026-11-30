@@ -11,6 +11,12 @@ import bcrypt from 'bcryptjs'
 import jwt from 'jsonwebtoken'
 import pool from '../config/db.js'
 
+// Contrasena: minimo 6 caracteres con al menos 1 mayuscula, 1 numero y 1 simbolo
+// (cualquier caracter que no sea letra ni numero). Mismo criterio en
+// authController.js (moderadores) y PlayerRegister.jsx (validacion en cliente).
+export const PASSWORD_RULE = /^(?=.*[A-Z])(?=.*\d)(?=.*[^A-Za-z0-9]).{6,}$/
+export const PASSWORD_RULE_MSG = 'La contrasena debe tener al menos 6 caracteres, 1 mayuscula, 1 numero y 1 simbolo'
+
 // Registro de jugador
 export const register = async (req, res) => {
   const { username, password } = req.body
@@ -23,8 +29,8 @@ export const register = async (req, res) => {
     return res.status(400).json({ error: 'El usuario debe tener entre 3 y 50 caracteres' })
   }
 
-  if (password.length < 6) {
-    return res.status(400).json({ error: 'La contrasena debe tener al menos 6 caracteres' })
+  if (!PASSWORD_RULE.test(password)) {
+    return res.status(400).json({ error: PASSWORD_RULE_MSG })
   }
 
   try {

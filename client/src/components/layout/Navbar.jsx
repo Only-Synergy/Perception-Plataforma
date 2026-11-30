@@ -10,16 +10,16 @@ const navLinks = [
 
 export default function Navbar() {
   const [scrolled, setScrolled] = useState(false)
-  const [menuOpen, setMenuOpen] = useState(false)
   const location = useLocation()
+  // Menu movil abierto solo en la navegacion donde se abrio: al cambiar de ruta se cierra solo
+  const [menuOpenAt, setMenuOpenAt] = useState(null)
+  const menuOpen = menuOpenAt === location.key
 
   useEffect(() => {
     const onScroll = () => setScrolled(window.scrollY > 40)
     window.addEventListener('scroll', onScroll)
     return () => window.removeEventListener('scroll', onScroll)
   }, [])
-
-  useEffect(() => setMenuOpen(false), [location])
 
   return (
     <nav className={`fixed top-0 left-0 right-0 z-50 transition-all duration-500 ${
@@ -63,7 +63,7 @@ export default function Navbar() {
           </Link>
         </div>
 
-        <button className="md:hidden flex flex-col gap-1.5 p-2" onClick={() => setMenuOpen(!menuOpen)}>
+        <button className="md:hidden flex flex-col gap-1.5 p-2" onClick={() => setMenuOpenAt(menuOpen ? null : location.key)}>
           <span className={`block w-6 h-0.5 bg-white transition-all ${menuOpen ? 'rotate-45 translate-y-2' : ''}`} />
           <span className={`block w-6 h-0.5 bg-white transition-all ${menuOpen ? 'opacity-0' : ''}`} />
           <span className={`block w-6 h-0.5 bg-white transition-all ${menuOpen ? '-rotate-45 -translate-y-2' : ''}`} />

@@ -1,7 +1,9 @@
 /*
  * FinancialStatement.jsx
  * Pagina standalone que replica el formato de la hoja Excel del juego.
- * Se abre en ventana nueva: /financial-statement?id=SESSION_PLAYER_ID&token=JWT
+ * Se abre en ventana nueva: /financial-statement?id=SESSION_PLAYER_ID. El JWT
+ * no va en la URL: se lee de sessionStorage ('token', igual que AuthContext),
+ * que la ventana hereda del tablero al abrirse con window.open sin 'noopener'.
  * Los campos editables se guardan con debounce de 800ms via PATCH.
  * Los campos calculados se actualizan en tiempo real con useMemo.
  * Escucha financial:update via Socket.io para actualizaciones externas.
@@ -14,13 +16,25 @@
  * propiedad/negocio) en vez de un solo campo acumulado. Las cartas de
  * mercado inmobiliario agregan filas a esa lista automáticamente
  * (ver gameSocket.js) — el jugador también puede agregar filas a mano.
+ * `gastos_recurrentes` (cuotas mensuales de cartas de Impulso) se muestra en
+ * Gastos Emocionales como filas de solo lectura; la fila Acciones de activos
+ * guarda `holdings` (compra/venta por ticker) que se conservan al editarla.
  */
 
-import { useState, useEffect, useMemo, useRef } from 'react'
+import { useState, useEffect, useMemo } from 'react'
 import { useSearchParams } from 'react-router-dom'
 import { io } from 'socket.io-client'
 import { BASE_URL as API } from '../services/api'
 import { SOCKET_URL } from '../hooks/useSocket'
+
+// Debounce por campo a nivel de modulo (no useRef): la hoja es una pagina
+// standalone con una sola instancia por ventana, y asi el compilador de React no
+// marca como "acceso a ref en render" los handlers que se pasan dentro de listas.
+const debounceTimers = new Map()
+function debounceByKey(key, fn, ms) {
+  clearTimeout(debounceTimers.get(key))
+  debounceTimers.set(key, setTimeout(fn, ms))
+}
 
 const fmt = (n) => {
   const num = Number(n)
@@ -74,6 +88,7 @@ const DEFAULTS = {
   servicios_profesionales: DEFAULT_SERVICIOS_PROFESIONALES,
   negocios_percepcion_1:   DEFAULT_NEGOCIOS_PERCEPCION_1,
   flujo_caja:      INITIAL_FC(),
+  gastos_recurrentes: [],
 }
 
 // Agrega las filas de pasivos que falten (por datos guardados antes de un cambio de esquema)
@@ -218,17 +233,19 @@ function NegocioLedger({ title, badge, rows, update, add }) {
 export default function FinancialStatement() {
   const [params]         = useSearchParams()
   const sessionPlayerId  = params.get('id')
-  const token            = params.get('token')
-  const tokenRef         = useRef(token)
+  // Token heredado del tablero (copia del sessionStorage de la ventana que la abrio)
+  const [token]          = useState(() => sessionStorage.getItem('token'))
+  const paramsError      = !sessionPlayerId || !token
+    ? 'Abre el estado financiero desde el tablero del juego'
+    : ''
 
   const [data,    setData]    = useState(DEFAULTS)
   const [loading, setLoading] = useState(true)
   const [error,   setError]   = useState('')
-  const debounceRef           = useRef({})
 
   // Cargar datos iniciales
   useEffect(() => {
-    if (!sessionPlayerId || !token) { setError('Parámetros inválidos — abre esta página desde el tablero'); setLoading(false); return }
+    if (paramsError) return
 
     fetch(`${API}/financial-statements/${sessionPlayerId}`, {
       headers: { Authorization: `Bearer ${token}` },
@@ -258,11 +275,12 @@ export default function FinancialStatement() {
           emprendimientos:         Array.isArray(row.emprendimientos)         ? row.emprendimientos         : DEFAULT_EMPRENDIMIENTOS,
           servicios_profesionales: Array.isArray(row.servicios_profesionales) ? row.servicios_profesionales : DEFAULT_SERVICIOS_PROFESIONALES,
           negocios_percepcion_1:   Array.isArray(row.negocios_percepcion_1)   ? row.negocios_percepcion_1   : DEFAULT_NEGOCIOS_PERCEPCION_1,
+          gastos_recurrentes:      Array.isArray(row.gastos_recurrentes)      ? row.gastos_recurrentes      : [],
         })
         setLoading(false)
       })
       .catch(err => { setError(`Error al cargar el estado financiero (${err.message})`); setLoading(false) })
-  }, [])
+  }, [sessionPlayerId, token, paramsError])
 
   // Socket — actualizaciones externas del servidor
   useEffect(() => {
@@ -276,11 +294,10 @@ export default function FinancialStatement() {
 
   // Persistir campo con debounce
   const save = (field, value) => {
-    if (debounceRef.current[field]) clearTimeout(debounceRef.current[field])
-    debounceRef.current[field] = setTimeout(() => {
+    debounceByKey(field, () => {
       fetch(`${API}/financial-statements/${sessionPlayerId}`, {
         method: 'PATCH',
-        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${tokenRef.current}` },
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
         body: JSON.stringify({ field, value }),
       }).catch(console.error)
     }, 800)
@@ -310,21 +327,24 @@ export default function FinancialStatement() {
     const gasto_prestamos_bancarios      = pasivoPrestamosBancarios * 0.015
     const gasto_deudas_terceros          = pasivoDeudasTerceros * 0.03
     const gasto_prestamo_personal        = pasivoPrestamoPersonal * 0.015
+    // Cuotas mensuales permanentes que dejan las cartas de Impulso (pago_mes)
+    const gastos_recurrentes             = (d.gastos_recurrentes || []).reduce((a, g) => a + (Number(g.cuota_mensual) || 0), 0)
 
     const gastos_mantenimiento   = d.salary_tax + d.rent + d.clothing + d.food + gasto_prestamo_estudiantil + d.transport + (d.hijos * d.costo_por_hijo)
-    const gastos_emocionales     = d.mortgage + d.car_payment + d.credit_cards + d.personal_loan + d.recreacion_familiar + d.recreacion_personal + d.caprichos + gasto_prestamo_personal
+    const gastos_emocionales     = d.mortgage + d.car_payment + d.credit_cards + d.personal_loan + d.recreacion_familiar + d.recreacion_personal + d.caprichos + gasto_prestamo_personal + gastos_recurrentes
     const gastos_inversion       = gasto_prestamos_bancarios + gasto_deudas_terceros
     const gastos_totales         = gastos_mantenimiento + gastos_emocionales + gastos_inversion
     const flujo_mensual          = ingresos_totales - gastos_totales
     const cuanto_falta           = Math.max(0, gastos_totales - total_ingresos_pasivos)
     const libertadFinanciera     = total_ingresos_pasivos > gastos_totales
 
-    let prev = 0
-    const fcRows = (d.flujo_caja || []).map(row => {
-      const saldo = prev + (Number(row.entrada) || 0) - (Number(row.salida) || 0)
-      prev = saldo
-      return { ...row, saldo }
-    })
+    // Saldo acumulado fila a fila: Σ(entrada − salida)
+    const fcRows = []
+    let saldoAcum = 0
+    for (const row of d.flujo_caja || []) {
+      saldoAcum += (Number(row.entrada) || 0) - (Number(row.salida) || 0)
+      fcRows.push({ ...row, saldo: saldoAcum })
+    }
     const ahorro = fcRows.length ? fcRows[fcRows.length - 1].saldo : 0
 
     const totalActivosCapital = (d.activos_capital || []).reduce((a, r) => a + (Number(r.costo_compra) || 0) + (Number(r.costo_inicial) || 0), 0)
@@ -332,7 +352,7 @@ export default function FinancialStatement() {
 
     return {
       total_ingresos, total_ingresos_pasivos, ingresos_totales,
-      gasto_prestamo_estudiantil, gasto_prestamos_bancarios, gasto_deudas_terceros, gasto_prestamo_personal,
+      gasto_prestamo_estudiantil, gasto_prestamos_bancarios, gasto_deudas_terceros, gasto_prestamo_personal, gastos_recurrentes,
       gastos_mantenimiento, gastos_emocionales, gastos_inversion, gastos_totales,
       flujo_mensual, cuanto_falta, libertadFinanciera,
       fcRows, ahorro, totalActivosCapital, totalActivosRenta,
@@ -416,6 +436,7 @@ export default function FinancialStatement() {
   }
   const addNegocioPercepcion = () => set('negocios_percepcion_1', [...(data.negocios_percepcion_1 || []), NEGOCIO_ROW()])
 
+  if (paramsError) return <div style={{ padding: 40, fontFamily: 'Arial', color: '#8B0000', textAlign: 'center' }}>{paramsError}</div>
   if (loading) return <div style={{ padding: 40, fontFamily: 'Arial', textAlign: 'center', color: '#555' }}>Cargando estado financiero...</div>
   if (error)   return <div style={{ padding: 40, fontFamily: 'Arial', color: '#8B0000', textAlign: 'center' }}>{error}</div>
 
@@ -556,6 +577,13 @@ export default function FinancialStatement() {
                 {field
                   ? <td style={S.tdR}><input type="number" value={data[field]} onChange={e => setNum(field, e.target.value)} style={S.inp} /></td>
                   : <Calc value={calcValue} />}
+              </tr>
+            ))}
+            {/* Cuotas mensuales de cartas de Impulso (solo lectura, las escribe el servidor) */}
+            {(data.gastos_recurrentes || []).map((g, i) => (
+              <tr key={`gr-${i}`} style={S.alt(i)}>
+                <td style={S.td}>{g.concepto} (cuota mensual)</td>
+                <Calc value={g.cuota_mensual} />
               </tr>
             ))}
 

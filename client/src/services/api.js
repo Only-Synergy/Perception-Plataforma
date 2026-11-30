@@ -103,3 +103,10 @@ export const sessionService = {
   start: (code) =>
     request(`/sessions/${code}/start`, { method: 'PATCH' }),
 }
+
+// Estado financiero de un jugador de sesion (lo usa el panel de cartas para
+// listar sus propiedades al vender; la hoja standalone hace su propio fetch)
+export const financialService = {
+  get: (sessionPlayerId) =>
+    request(`/financial-statements/${sessionPlayerId}`),
+}

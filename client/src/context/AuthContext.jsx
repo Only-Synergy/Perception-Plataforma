@@ -3,30 +3,25 @@
  * Contexto global de autenticacion.
  * Soporta dos tipos de usuario: moderador (email + contrasena) y jugador (username + contrasena).
  * Guarda el usuario y token activos en memoria y en sessionStorage.
- * Al cargar la app, intenta recuperar la sesion guardada del navegador.
+ * Al cargar la app recupera la sesion guardada del navegador en el estado
+ * inicial (lazy), asi el usuario ya esta disponible en el primer render.
  */
 
-import { createContext, useContext, useState, useEffect } from 'react'
+import { createContext, useContext, useState } from 'react'
 import { authService, playerService } from '../services/api'
 
 const AuthContext = createContext(null)
 
 export const AuthProvider = ({ children }) => {
-  const [user, setUser] = useState(null)
-  const [token, setToken] = useState(null)
-  const [loading, setLoading] = useState(true)
-
-  useEffect(() => {
-    const savedToken = sessionStorage.getItem('token')
-    const savedUser = sessionStorage.getItem('user')
-
-    if (savedToken && savedUser) {
-      setToken(savedToken)
-      setUser(JSON.parse(savedUser))
-    }
-
-    setLoading(false)
-  }, [])
+  // Sesion guardada: solo se restaura si estan ambos (token y user)
+  const [token, setToken] = useState(() =>
+    sessionStorage.getItem('token') && sessionStorage.getItem('user') ? sessionStorage.getItem('token') : null
+  )
+  const [user, setUser] = useState(() =>
+    sessionStorage.getItem('token') && sessionStorage.getItem('user') ? JSON.parse(sessionStorage.getItem('user')) : null
+  )
+  // Se mantiene en el contexto por compatibilidad; la restauracion ya es sincrona
+  const loading = false
 
   const saveSession = (userData, tokenData) => {
     setUser(userData)
@@ -85,6 +80,8 @@ export const AuthProvider = ({ children }) => {
   )
 }
 
+// El hook vive junto al Provider a proposito (patron habitual de contexto)
+// eslint-disable-next-line react-refresh/only-export-components
 export const useAuth = () => {
   const context = useContext(AuthContext)
   if (!context) throw new Error('useAuth debe usarse dentro de AuthProvider')
