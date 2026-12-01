@@ -39,3 +39,5 @@ CLAUDE.md
 # Contenido de cartas (fuente) y docs de contexto para Claude Code — locales, no se comparten
 *.Rmd
 docs/context/
+# Archivos confidenciales de PERCEPTION (no se comparten)
+client/src/
