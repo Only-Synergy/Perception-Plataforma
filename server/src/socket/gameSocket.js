@@ -109,15 +109,33 @@ function pickCard(type, perception, excludeIds = []) {
   return candidates[Math.floor(Math.random() * candidates.length)]
 }
 
-// Payload de game:card:state — sin entradas 'done' ni campos internos
+// Payload de game:card:state — sin entradas 'done' ni campos internos.
+// waitingAnswer: el cronometro esta detenido hasta que el moderador responda.
 export function cardStatePayload(state) {
-  if (!state?.cardSet) return { ownerColor: null, cards: [] }
+  const waitingAnswer = !!state?.waitingAnswer
+  if (!state?.cardSet) return { ownerColor: null, cards: [], waitingAnswer }
   return {
     ownerColor: state.cardSet.ownerColor,
     cards: state.cardSet.cards
       .filter(e => e.status !== 'done')
       .map(({ uid, card, status, decisions }) => ({ uid, card, status, decisions })),
+    waitingAnswer,
   }
+}
+
+function hasAwaitingAnswer(state) {
+  return !!state?.cardSet?.cards.some(e => e.status === 'awaiting_answer')
+}
+
+// Libera la espera de respuesta cuando ya no quedan cartas 'awaiting_answer':
+// el turno avanza (con el mismo margen de 1.8s que tras un tiro normal). Si la
+// partida esta en pausa, el avance queda pendiente para cuando se reanude.
+function releaseAnswerHold(io, code) {
+  const state = gameStates.get(code)
+  if (!state?.waitingAnswer || hasAwaitingAnswer(state)) return
+  state.waitingAnswer = false
+  if (state.status === 'active') setTimeout(() => advanceTurn(io, code), 1800)
+  else state.pendingAdvance = true
 }
 
 function emitCardState(io, code) {
@@ -585,6 +603,8 @@ export function advanceTurn(io, code) {
   const state = gameStates.get(code)
   if (!state) return
   if (state.timerId) { clearTimeout(state.timerId); state.timerId = null }
+  state.waitingAnswer  = false
+  state.pendingAdvance = false
 
   state.currentIdx = (state.currentIdx + 1) % state.turnOrder.length
   state.deadline   = Date.now() + TURN_MS
@@ -776,10 +796,14 @@ export const registerGameSocket = (io) => {
           rechargeDice,
           rechargeDelta,
         })
+        // Carta con pregunta: el cronometro queda detenido (sin auto-skip ni
+        // avance de turno) hasta que el moderador marque la respuesta o la
+        // descarte — ver releaseAnswerHold. Asi el jugador piensa sin presion.
+        state.waitingAnswer = hasAwaitingAnswer(state)
         emitCardState(io, code)
 
         // Avanzar turno despues de que el cliente procese la animacion
-        setTimeout(() => advanceTurn(io, code), 1800)
+        if (!state.waitingAnswer) setTimeout(() => advanceTurn(io, code), 1800)
 
       } catch (err) {
         console.error('Error en game:roll:', err)
@@ -926,6 +950,7 @@ export const registerGameSocket = (io) => {
       } else {
         entry.status = correct ? 'open' : 'done'
       }
+      releaseAnswerHold(io, code)
       emitCardState(io, code)
     })
 
@@ -942,6 +967,7 @@ export const registerGameSocket = (io) => {
       } else {
         state.cardSet = null
       }
+      releaseAnswerHold(io, code)
       emitCardState(io, code)
     })
 
@@ -958,6 +984,16 @@ export const registerGameSocket = (io) => {
         state.pausedTimeLeft = Math.max(0, state.deadline - Date.now())
         if (state.timerId) { clearTimeout(state.timerId); state.timerId = null }
         io.to(code).emit('game:paused', { paused: true })
+      } else if (state.waitingAnswer || state.pendingAdvance) {
+        // Reanudar durante la espera de respuesta: sigue detenido hasta que el
+        // moderador responda. Si ya respondio estando en pausa, avanza el turno.
+        state.status         = 'active'
+        state.pausedTimeLeft = null
+        io.to(code).emit('game:paused', { paused: false })
+        if (state.pendingAdvance) {
+          state.pendingAdvance = false
+          advanceTurn(io, code)
+        }
       } else {
         // Reanuda con el tiempo que quedaba (deadline y timer de auto-skip)
         const timeLeft = state.pausedTimeLeft ?? TURN_MS

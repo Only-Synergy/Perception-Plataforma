@@ -98,8 +98,8 @@ export default function Game() {
     })
 
     // Estado completo de las cartas — reemplaza lo que hubiera
-    socket.on('game:card:state', ({ ownerColor, cards }) => {
-      setCardSet({ ownerColor: ownerColor ?? null, cards: cards || [] })
+    socket.on('game:card:state', ({ ownerColor, cards, waitingAnswer }) => {
+      setCardSet({ ownerColor: ownerColor ?? null, cards: cards || [], waitingAnswer: !!waitingAnswer })
     })
 
     socket.on('game:turn:skipped', ({ color }) => {
@@ -344,6 +344,7 @@ export default function Game() {
             currentTurnColor={currentTurnColor}
             deadline={deadline}
             gamePaused={gamePaused}
+            waitingAnswer={cardSet.waitingAnswer}
             lastRoll={lastRoll}
             destino={destino}
             log={log}

@@ -52,11 +52,13 @@ function DiceDisplay({ values, rolling }) {
   )
 }
 
-function CountdownBar({ deadline, gamePaused }) {
+// waitingAnswer: hay una carta con pregunta sin validar — el servidor detiene
+// el cronometro hasta que el moderador marque Correcta/Incorrecta.
+function CountdownBar({ deadline, gamePaused, waitingAnswer }) {
   const [secondsLeft, setSecondsLeft] = useState(20)
 
   useEffect(() => {
-    if (!deadline || gamePaused) return
+    if (!deadline || gamePaused || waitingAnswer) return
     const update = () => {
       const remaining = Math.max(0, Math.ceil((deadline - Date.now()) / 1000))
       setSecondsLeft(remaining)
@@ -64,25 +66,31 @@ function CountdownBar({ deadline, gamePaused }) {
     update()
     const interval = setInterval(update, 500)
     return () => clearInterval(interval)
-  }, [deadline, gamePaused])
+  }, [deadline, gamePaused, waitingAnswer])
 
+  const stopped = gamePaused || waitingAnswer
   const pct     = Math.min(100, (secondsLeft / 20) * 100)
-  const urgent  = secondsLeft <= 5 && !gamePaused
+  const urgent  = secondsLeft <= 5 && !stopped
 
   return (
     <div>
       <div className="flex justify-between mb-1">
         <span className="font-mono text-xs text-synergy-muted">Tiempo</span>
         <span className={`font-mono text-xs font-bold ${urgent ? 'text-red-400' : 'text-synergy-muted'}`}>
-          {gamePaused ? '—' : `${secondsLeft}s`}
+          {stopped ? '—' : `${secondsLeft}s`}
         </span>
       </div>
       <div className="h-1.5 bg-synergy-dark rounded-full overflow-hidden">
         <div
           className={`h-full rounded-full transition-all duration-500 ${urgent ? 'bg-red-500' : 'bg-synergy-red'}`}
-          style={{ width: gamePaused ? '100%' : `${pct}%`, opacity: gamePaused ? 0.3 : 1 }}
+          style={{ width: stopped ? '100%' : `${pct}%`, opacity: stopped ? 0.3 : 1 }}
         />
       </div>
+      {waitingAnswer && (
+        <p className="font-mono text-xs text-yellow-400 mt-1.5">
+          Cronómetro en pausa: esperando la respuesta del moderador
+        </p>
+      )}
     </div>
   )
 }
@@ -107,7 +115,7 @@ function DestinoBanner({ color, entry }) {
 
 export default function TurnPanel({
   players, myPlayer, isModerator,
-  currentTurnColor, deadline, gamePaused,
+  currentTurnColor, deadline, gamePaused, waitingAnswer,
   lastRoll, destino, log,
   onRoll, onPause,
 }) {
@@ -169,7 +177,7 @@ export default function TurnPanel({
 
       {/* Countdown */}
       {currentTurnColor && (
-        <CountdownBar deadline={deadline} gamePaused={gamePaused} />
+        <CountdownBar deadline={deadline} gamePaused={gamePaused} waitingAnswer={waitingAnswer} />
       )}
 
       {/* Dados */}
