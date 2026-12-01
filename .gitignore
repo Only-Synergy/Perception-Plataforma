@@ -40,4 +40,4 @@ CLAUDE.md
 *.Rmd
 docs/context/
 # Archivos confidenciales de PERCEPTION (no se comparten)
-client/src/
+client\src\components\game\CARTAS FINALES.Rmd
